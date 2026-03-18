@@ -1,0 +1,1925 @@
+import { useState, useEffect } from "react";
+
+// ═══════════════════════════════════════════════════════════════
+//  PERSISTENT DATABASE  (localStorage)
+// ═══════════════════════════════════════════════════════════════
+const DB_KEYS = {
+  users: "mc_users", patients: "mc_patients", staff: "mc_staff",
+  appts: "mc_appts", inventory: "mc_inventory", billing: "mc_billing",
+  activityLog: "mc_activityLog",
+};
+
+const dbGet = (key, fallback) => {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+  catch { return fallback; }
+};
+const dbSet = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+};
+
+// ── ONE-TIME PASSWORD RESET ──────────────────────────────────
+// Remove this block after you've logged in and changed your password
+(function forceResetAdminPassword() {
+  try {
+    const users = dbGet("mc_users", null);
+    if (users) {
+      const fixed = users.map(u =>
+        u.role === "admin" ? { ...u, username: "admin", password: "admin123" } : u
+      );
+      localStorage.setItem("mc_users", JSON.stringify(fixed));
+    }
+  } catch {}
+})();
+
+// ═══════════════════════════════════════════════════════════════
+//  DEFAULT SEED DATA
+// ═══════════════════════════════════════════════════════════════
+const DEFAULT_USERS = [
+  { id:"U001", username:"admin",      password:"admin123",  name:"Admin User",     role:"admin",        dept:"Administration", avatar:"AD", color:"#6366f1", active:true },
+  { id:"U002", username:"dr.chen",    password:"doctor123", name:"Dr. Linda Chen", role:"doctor",       dept:"Cardiology",     avatar:"LC", color:"#10b981", active:false },
+  { id:"U003", username:"dr.patel",   password:"doctor123", name:"Dr. Raj Patel",  role:"doctor",       dept:"Internal Med.",  avatar:"RP", color:"#3b82f6", active:false },
+  { id:"U004", username:"nurse.park", password:"nurse123",  name:"Nurse Sam Park", role:"nurse",        dept:"General Ward",   avatar:"SP", color:"#ec4899", active:false },
+  { id:"U005", username:"reception",  password:"recep123",  name:"Tara Lee",       role:"receptionist", dept:"Reception",      avatar:"TL", color:"#f59e0b", active:false },
+];
+const DEFAULT_PATIENTS = [
+  { id:"P001", name:"Elena Marchetti",  age:34, gender:"Female", condition:"Hypertension",   status:"Active",    doctor:"Dr. Chen",  blood:"A+", phone:"+1 555-0101", admitted:"2025-03-10" },
+  { id:"P002", name:"James Thornton",   age:58, gender:"Male",   condition:"Diabetes T2",    status:"Active",    doctor:"Dr. Patel", blood:"O-", phone:"+1 555-0102", admitted:"2025-03-08" },
+  { id:"P003", name:"Aisha Okonkwo",    age:27, gender:"Female", condition:"Pneumonia",      status:"Discharged",doctor:"Dr. Chen",  blood:"B+", phone:"+1 555-0103", admitted:"2025-02-28" },
+  { id:"P004", name:"Marcus Webb",      age:45, gender:"Male",   condition:"Fracture L-Arm", status:"Active",    doctor:"Dr. Russo", blood:"AB+",phone:"+1 555-0104", admitted:"2025-03-12" },
+  { id:"P005", name:"Priya Sharma",     age:62, gender:"Female", condition:"Cardiac Arrest", status:"Critical",  doctor:"Dr. Patel", blood:"O+", phone:"+1 555-0105", admitted:"2025-03-14" },
+];
+const DEFAULT_STAFF = [
+  { id:"S001", name:"Dr. Linda Chen", role:"Doctor", dept:"Cardiology",    shift:"Morning",   email:"l.chen@hospital.io",  status:"On Duty",  phone:"+1 555-2001" },
+  { id:"S002", name:"Dr. Raj Patel",  role:"Doctor", dept:"Internal Med.", shift:"Morning",   email:"r.patel@hospital.io", status:"On Duty",  phone:"+1 555-2002" },
+  { id:"S003", name:"Dr. Marco Russo",role:"Doctor", dept:"Orthopedics",   shift:"Afternoon", email:"m.russo@hospital.io", status:"Off Duty", phone:"+1 555-2003" },
+  { id:"S004", name:"Nurse Sam Park",  role:"Nurse",  dept:"General Ward",  shift:"Morning",   email:"s.park@hospital.io",  status:"On Duty",  phone:"+1 555-2004" },
+  { id:"S005", name:"Admin Tara Lee",  role:"Admin",  dept:"Reception",     shift:"Morning",   email:"t.lee@hospital.io",   status:"On Duty",  phone:"+1 555-2005" },
+];
+const DEFAULT_APPTS = [
+  { id:"A001", patient:"Elena Marchetti", doctor:"Dr. Chen",  date:"2025-03-18", time:"09:00", type:"Follow-up",   status:"Confirmed" },
+  { id:"A002", patient:"James Thornton",  doctor:"Dr. Patel", date:"2025-03-18", time:"10:30", type:"Routine",     status:"Confirmed" },
+  { id:"A003", patient:"Marcus Webb",     doctor:"Dr. Russo", date:"2025-03-19", time:"14:00", type:"X-Ray Review",status:"Pending" },
+  { id:"A004", patient:"Priya Sharma",    doctor:"Dr. Patel", date:"2025-03-20", time:"11:00", type:"Urgent",      status:"Confirmed" },
+  { id:"A005", patient:"New Patient",     doctor:"Dr. Chen",  date:"2025-03-21", time:"09:30", type:"Consultation",status:"Pending" },
+];
+const DEFAULT_INVENTORY = [
+  { id:"I001", name:"Paracetamol 500mg",      category:"Medicine",  stock:1200, unit:"Tabs",  reorder:300, expiry:"2026-06-30", status:"In Stock" },
+  { id:"I002", name:"Amoxicillin 250mg",      category:"Medicine",  stock:85,   unit:"Caps",  reorder:200, expiry:"2025-09-15", status:"Low Stock" },
+  { id:"I003", name:"Surgical Gloves L",      category:"Equipment", stock:500,  unit:"Pairs", reorder:100, expiry:"2027-01-01", status:"In Stock" },
+  { id:"I004", name:"IV Drip Set",            category:"Supplies",  stock:40,   unit:"Sets",  reorder:80,  expiry:"2026-03-20", status:"Low Stock" },
+  { id:"I005", name:"Blood Pressure Monitor", category:"Equipment", stock:12,   unit:"Units", reorder:5,   expiry:"N/A",        status:"In Stock" },
+];
+const DEFAULT_BILLING = [
+  { id:"INV001", patient:"Elena Marchetti", amount:1250.0, due:"2025-03-25", status:"Pending", type:"Consultation + Labs" },
+  { id:"INV002", patient:"James Thornton",  amount:3400.5, due:"2025-03-20", status:"Overdue", type:"Admission + Medication" },
+  { id:"INV003", patient:"Aisha Okonkwo",   amount:890.0,  due:"2025-03-15", status:"Paid",    type:"Emergency Room" },
+  { id:"INV004", patient:"Marcus Webb",     amount:2100.0, due:"2025-04-01", status:"Pending", type:"Surgery + X-Ray" },
+  { id:"INV005", patient:"Priya Sharma",    amount:7500.0, due:"2025-03-30", status:"Pending", type:"ICU + Cardiac Care" },
+];
+
+// ═══════════════════════════════════════════════════════════════
+//  ROLE CONFIG
+// ═══════════════════════════════════════════════════════════════
+const ROLE_PERMISSIONS = {
+  admin:        ["dashboard","patients","staff","appointments","inventory","billing","reports","user-management"],
+  doctor:       ["dashboard","patients","appointments"],
+  nurse:        ["dashboard","patients","appointments","inventory"],
+  receptionist: ["dashboard","appointments","billing"],
+};
+const ROLE_LABELS   = { admin:"Administrator", doctor:"Doctor", nurse:"Nurse", receptionist:"Receptionist" };
+const ROLE_COLORS   = { admin:"#6366f1", doctor:"#10b981", nurse:"#ec4899", receptionist:"#f59e0b" };
+
+// ═══════════════════════════════════════════════════════════════
+//  GLOBAL STYLES
+// ═══════════════════════════════════════════════════════════════
+const STYLES = `
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0a0e1a;--surface:#111827;--surface2:#1a2235;--surface3:#1f2d42;
+    --border:rgba(99,179,237,0.12);--accent:#38bdf8;--accent2:#6ee7b7;
+    --accent3:#f472b6;--accent4:#fbbf24;--text:#e2e8f0;--text2:#94a3b8;
+    --text3:#64748b;--danger:#f87171;--success:#34d399;--warning:#fbbf24;
+    --radius:12px;--shadow:0 4px 24px rgba(0,0,0,0.4);
+    --topbar-h:56px;--bottomnav-h:64px;
+  }
+  html{-webkit-text-size-adjust:100%}
+  body{background:var(--bg);color:var(--text);font-family:'DM Sans',sans-serif;font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+  ::-webkit-scrollbar{width:4px;height:4px}
+  ::-webkit-scrollbar-track{background:var(--surface)}
+  ::-webkit-scrollbar-thumb{background:var(--surface3);border-radius:3px}
+
+  /* ── Layout ── */
+  .app{display:flex;height:100vh;overflow:hidden}
+
+  /* ── Sidebar (desktop) ── */
+  .sidebar{width:240px;min-width:240px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;transition:width .3s,transform .3s;z-index:50}
+  .sidebar.collapsed{width:64px;min-width:64px}
+  .logo{display:flex;align-items:center;gap:10px;padding:20px 16px;border-bottom:1px solid var(--border);cursor:pointer;flex-shrink:0}
+  .logo-icon{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+  .logo-text{font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:var(--accent);white-space:nowrap;overflow:hidden}
+  .nav{flex:1;padding:12px 8px;overflow-y:auto}
+  .nav-section{margin-bottom:20px}
+  .nav-label{font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--text3);padding:0 10px 6px;text-transform:uppercase;white-space:nowrap;overflow:hidden}
+  .nav-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;cursor:pointer;transition:all .15s;white-space:nowrap;overflow:hidden;color:var(--text2);font-weight:500;font-size:13.5px}
+  .nav-item:hover{background:var(--surface2);color:var(--text)}
+  .nav-item.active{background:rgba(56,189,248,0.12);color:var(--accent)}
+  .nav-item .icon{font-size:17px;flex-shrink:0;width:20px;text-align:center}
+  .badge{margin-left:auto;background:var(--accent3);color:white;font-size:10px;font-weight:700;padding:1px 6px;border-radius:20px}
+
+  /* ── Mobile drawer overlay ── */
+  .drawer-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:49;backdrop-filter:blur(2px)}
+
+  /* ── Main area ── */
+  .main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+
+  /* ── Topbar ── */
+  .topbar{height:var(--topbar-h);background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:12px;flex-shrink:0}
+  .topbar-title{font-size:15px;font-weight:700;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hamburger{display:none;background:none;border:none;color:var(--text2);cursor:pointer;padding:6px;border-radius:8px;font-size:20px;line-height:1;flex-shrink:0}
+  .hamburger:hover{background:var(--surface2);color:var(--text)}
+  .search-wrap{position:relative}
+  .search-input{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 12px 7px 34px;color:var(--text);font-family:inherit;font-size:13px;width:200px;outline:none;transition:border-color .2s}
+  .search-input:focus{border-color:var(--accent)}
+  .search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text3);font-size:14px}
+  .avatar{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;cursor:pointer;flex-shrink:0}
+
+  /* ── Content ── */
+  .content{flex:1;overflow-y:auto;padding:20px}
+
+  /* ── Bottom nav (mobile) ── */
+  .bottom-nav{display:none;position:fixed;bottom:0;left:0;right:0;height:var(--bottomnav-h);background:var(--surface);border-top:1px solid var(--border);z-index:40;padding:0 4px;align-items:center;justify-content:space-around}
+  .bnav-item{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 10px;border-radius:10px;cursor:pointer;color:var(--text3);font-size:10px;font-weight:600;transition:all .15s;min-width:44px;position:relative}
+  .bnav-item.active{color:var(--accent)}
+  .bnav-item .bnav-icon{font-size:20px;line-height:1}
+  .bnav-badge{position:absolute;top:4px;right:6px;background:var(--accent3);color:white;font-size:8px;font-weight:700;padding:1px 4px;border-radius:20px;min-width:14px;text-align:center}
+
+  /* ── Cards ── */
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
+  .card-header{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .card-title{font-weight:700;font-size:14px}
+  .card-body{padding:16px}
+
+  /* ── Stats grid ── */
+  .stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px}
+  .stat-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:6px;position:relative;overflow:hidden}
+  .stat-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px}
+  .stat-card.blue::before{background:var(--accent)}
+  .stat-card.green::before{background:var(--accent2)}
+  .stat-card.pink::before{background:var(--accent3)}
+  .stat-card.yellow::before{background:var(--accent4)}
+  .stat-label{font-size:11px;color:var(--text2);font-weight:500}
+  .stat-value{font-size:24px;font-weight:700;font-family:'Space Mono',monospace}
+  .stat-sub{font-size:11px;color:var(--text3)}
+  .stat-icon{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:28px;opacity:.08}
+
+  /* ── Grids ── */
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
+  @media(max-width:860px){.grid-2,.grid-3{grid-template-columns:1fr}}
+
+  /* ── Table ── */
+  .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  table{width:100%;border-collapse:collapse;min-width:520px}
+  thead tr{border-bottom:1px solid var(--border)}
+  th{padding:9px 12px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);white-space:nowrap}
+  tbody tr{border-bottom:1px solid rgba(99,179,237,0.06);transition:background .1s}
+  tbody tr:hover{background:var(--surface2)}
+  td{padding:10px 12px;font-size:13px}
+  .td-mono{font-family:'Space Mono',monospace;font-size:11px}
+
+  /* ── Mobile card rows (replaces table on small screens) ── */
+  .mobile-rows{display:none}
+  .mobile-row{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px}
+  .mobile-row-header{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .mobile-row-title{font-weight:700;font-size:14px;flex:1}
+  .mobile-row-sub{font-size:12px;color:var(--text2);margin-top:1px}
+  .mobile-row-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+  .mobile-row-field{background:var(--surface3);border-radius:7px;padding:8px 10px}
+  .mobile-row-field-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.05em;font-weight:700;margin-bottom:2px}
+  .mobile-row-field-value{font-size:12px;font-weight:600}
+  .mobile-row-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+  /* ── Pills ── */
+  .pill{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:700}
+  .pill-green{background:rgba(52,211,153,0.15);color:var(--success)}
+  .pill-red{background:rgba(248,113,113,0.15);color:var(--danger)}
+  .pill-yellow{background:rgba(251,191,36,0.15);color:var(--warning)}
+  .pill-blue{background:rgba(56,189,248,0.15);color:var(--accent)}
+  .pill-purple{background:rgba(167,139,250,0.15);color:#a78bfa}
+  .pill-gray{background:rgba(100,116,139,0.2);color:var(--text2)}
+
+  /* ── Buttons ── */
+  .btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;border:none;transition:all .15s;white-space:nowrap;touch-action:manipulation}
+  .btn-primary{background:var(--accent);color:#0a0e1a}
+  .btn-primary:hover{background:#7dd3fc}
+  .btn-ghost{background:var(--surface2);color:var(--text);border:1px solid var(--border)}
+  .btn-ghost:hover{background:var(--surface3)}
+  .btn-danger{background:rgba(248,113,113,0.15);color:var(--danger);border:1px solid rgba(248,113,113,0.3)}
+  .btn-danger:hover{background:rgba(248,113,113,0.25)}
+  .btn-success{background:rgba(52,211,153,0.15);color:var(--success);border:1px solid rgba(52,211,153,0.3)}
+  .btn-sm{padding:5px 9px;font-size:11px;border-radius:6px}
+  .btn-warning{background:rgba(251,191,36,0.15);color:var(--warning);border:1px solid rgba(251,191,36,0.3)}
+
+  /* ── Form ── */
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:540px){.form-grid{grid-template-columns:1fr}}
+  .field{display:flex;flex-direction:column;gap:5px}
+  .field label{font-size:12px;font-weight:600;color:var(--text2)}
+  .field input,.field select,.field textarea{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);font-family:inherit;font-size:14px;outline:none;transition:border-color .2s;-webkit-appearance:none;appearance:none}
+  .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent)}
+  .field textarea{resize:vertical;min-height:80px}
+  .field select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%2364748b' stroke-width='1.5' fill='none'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:36px}
+  .field select option{background:var(--surface2)}
+  .field input.error{border-color:var(--danger)}
+  .form-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap}
+
+  /* ── Modal ── */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:200;display:flex;align-items:flex-end;justify-content:center;padding:0;backdrop-filter:blur(4px)}
+  .modal{background:var(--surface);border:1px solid var(--border);border-radius:20px 20px 0 0;width:100%;max-width:600px;max-height:92vh;overflow-y:auto;box-shadow:var(--shadow);animation:slideUp .25s ease}
+  @keyframes slideUp{from{transform:translateY(60px);opacity:0}to{transform:translateY(0);opacity:1}}
+  .modal-header{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface);z-index:1}
+  .modal-title{font-size:15px;font-weight:700}
+  .modal-body{padding:20px}
+  .close-btn{background:none;border:none;color:var(--text3);font-size:22px;cursor:pointer;line-height:1;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%}
+  .close-btn:hover{background:var(--surface2);color:var(--text)}
+
+  /* ── Bar chart ── */
+  .bar-chart{display:flex;align-items:flex-end;gap:6px;height:100px}
+  .bar-wrap{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;height:100%;justify-content:flex-end}
+  .bar{width:100%;border-radius:4px 4px 0 0;transition:height .5s}
+  .bar-label{font-size:9px;color:var(--text3)}
+
+  /* ── Progress ── */
+  .progress-bar{height:5px;background:var(--surface3);border-radius:3px;overflow:hidden;margin-top:4px}
+  .progress-fill{height:100%;border-radius:3px;transition:width .4s}
+
+  /* ── Calendar ── */
+  .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
+  .cal-cell{aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500;transition:background .1s;position:relative}
+  .cal-cell:hover{background:var(--surface2)}
+  .cal-cell.today{background:rgba(56,189,248,0.15);color:var(--accent);font-weight:700}
+  .cal-cell.has-appt::after{content:'';width:4px;height:4px;border-radius:50%;background:var(--accent3);position:absolute;bottom:3px}
+  .cal-cell.other-month{color:var(--text3)}
+  .cal-day-label{font-size:9px;font-weight:700;color:var(--text3);text-align:center;padding:3px 0}
+
+  /* ── List ── */
+  .scroll-list{max-height:260px;overflow-y:auto}
+  .list-item{padding:10px 14px;border-bottom:1px solid rgba(99,179,237,0.06);display:flex;align-items:center;gap:10px}
+  .list-item:last-child{border-bottom:none}
+  .list-item:hover{background:var(--surface2);border-radius:8px}
+  .avatar-sm{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0}
+
+  /* ── Toolbar ── */
+  .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+  .toolbar .search-input{width:180px}
+
+  /* ── Tabs ── */
+  .tab-nav{display:flex;gap:4px;background:var(--surface2);border-radius:10px;padding:4px;margin-bottom:16px}
+  .tab-btn{flex:1;padding:7px 10px;border-radius:7px;border:none;background:none;color:var(--text2);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s}
+  .tab-btn.active{background:var(--surface3);color:var(--text)}
+
+  /* ── Alert ── */
+  .alert{padding:10px 14px;border-radius:8px;font-size:12px;display:flex;align-items:flex-start;gap:8px;margin-bottom:12px}
+  .alert-warning{background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);color:var(--warning)}
+  .alert-danger{background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.3);color:var(--danger)}
+  .alert-success{background:rgba(52,211,153,0.1);border:1px solid rgba(52,211,153,0.3);color:var(--success)}
+
+  /* ── Misc helpers ── */
+  .divider{border:none;border-top:1px solid var(--border);margin:16px 0}
+  .mb-4{margin-bottom:14px}.mb-6{margin-bottom:20px}
+  .flex{display:flex}.flex-1{flex:1}.items-center{align-items:center}
+  .gap-2{gap:8px}.gap-3{gap:10px}.ml-auto{margin-left:auto}
+  .text-sm{font-size:12px}.text-muted{color:var(--text2)}
+  .font-mono{font-family:'Space Mono',monospace;font-size:12px}
+  .fw-700{font-weight:700}.mt-2{margin-top:8px}.p-0{padding:0}
+  .notif-dot{width:7px;height:7px;border-radius:50%;background:var(--accent3);display:inline-block}
+
+  /* ── Topbar user ── */
+  .topbar-user-name{font-size:12px;font-weight:600;line-height:1.2}
+  .topbar-user-role{font-size:10px;color:var(--text3)}
+
+  /* ── Access denied ── */
+  .access-denied{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:14px;color:var(--text2);padding:20px;text-align:center}
+  .access-denied .icon{font-size:42px;opacity:.4}
+  .access-denied h3{font-size:17px;font-weight:700;color:var(--text)}
+  .access-denied p{font-size:13px;max-width:280px}
+
+  /* ── Log ── */
+  .log-item{padding:10px 14px;border-bottom:1px solid rgba(99,179,237,0.06);font-size:12px}
+  .log-item:last-child{border-bottom:none}
+  .log-time{color:var(--text3);font-family:'Space Mono',monospace;font-size:10px}
+
+  /* ── Login ── */
+  .login-screen{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);position:relative;overflow:hidden;padding:16px}
+  .login-bg{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 80% 60% at 50% -10%,rgba(56,189,248,0.12) 0%,transparent 70%),radial-gradient(ellipse 40% 40% at 80% 80%,rgba(110,231,183,0.07) 0%,transparent 60%)}
+  .login-grid-lines{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(rgba(56,189,248,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,0.04) 1px,transparent 1px);background-size:40px 40px}
+  .login-card{background:var(--surface);border:1px solid var(--border);border-radius:20px;width:100%;max-width:440px;padding:32px 24px;box-shadow:0 24px 80px rgba(0,0,0,0.6);position:relative;z-index:1;animation:loginFadeIn .5s ease}
+  @keyframes loginFadeIn{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+  .login-logo{display:flex;align-items:center;gap:12px;margin-bottom:28px}
+  .login-logo-icon{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:flex;align-items:center;justify-content:center;font-size:22px;box-shadow:0 6px 20px rgba(56,189,248,0.3);flex-shrink:0}
+  .login-logo-text{font-family:'Space Mono',monospace;font-size:18px;font-weight:700;color:var(--accent)}
+  .login-logo-sub{font-size:11px;color:var(--text3);margin-top:2px}
+  .login-title{font-size:20px;font-weight:700;margin-bottom:4px}
+  .login-subtitle{font-size:13px;color:var(--text2);margin-bottom:24px}
+  .login-field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+  .login-field label{font-size:12px;font-weight:600;color:var(--text2)}
+  .login-field input{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:12px 14px;color:var(--text);font-family:inherit;font-size:15px;outline:none;transition:border-color .2s,box-shadow .2s;width:100%;-webkit-appearance:none}
+  .login-field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,0.1)}
+  .login-field input.error{border-color:var(--danger)}
+  .login-btn{width:100%;padding:14px;background:var(--accent);color:#0a0e1a;border:none;border-radius:10px;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer;margin-top:6px;transition:all .15s;display:flex;align-items:center;justify-content:center;gap:8px;touch-action:manipulation}
+  .login-btn:active{transform:scale(.98)}
+  .login-btn:disabled{opacity:.6;cursor:not-allowed}
+  .login-error{background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.3);color:var(--danger);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px}
+  .login-divider{display:flex;align-items:center;gap:10px;margin:20px 0 16px}
+  .login-divider::before,.login-divider::after{content:'';flex:1;border-top:1px solid var(--border)}
+  .login-divider span{font-size:11px;color:var(--text3);white-space:nowrap}
+  .quick-logins{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .quick-btn{padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:9px;cursor:pointer;font-family:inherit;font-size:12px;color:var(--text2);font-weight:600;transition:all .15s;text-align:left;touch-action:manipulation}
+  .quick-btn:active{background:var(--surface3)}
+  .quick-btn .ql{font-size:10px;color:var(--text3);font-weight:400;display:block;margin-top:2px}
+
+  /* ── User management ── */
+  .cred-box{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:10px;display:flex;align-items:flex-start;gap:12px}
+  .cred-box:hover{border-color:rgba(56,189,248,0.3)}
+  .cred-info{flex:1;min-width:0}
+  .cred-name{font-size:13px;font-weight:700}
+  .cred-meta{font-size:11px;color:var(--text3);margin-top:2px}
+  .cred-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .pw-input-wrap{position:relative;display:flex;align-items:center}
+  .pw-input-wrap input{width:100%;padding-right:36px}
+  .pw-toggle{position:absolute;right:10px;background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px;display:flex;align-items:center}
+
+  /* ── Toast ── */
+  .toast{position:fixed;bottom:80px;right:16px;background:var(--success);color:#0a0e1a;padding:10px 18px;border-radius:10px;font-weight:700;font-size:13px;z-index:999;animation:toastIn .3s ease;box-shadow:0 4px 20px rgba(52,211,153,0.4)}
+  @keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+
+  /* ══════════════════════════════════
+     RESPONSIVE BREAKPOINTS
+  ══════════════════════════════════ */
+
+  /* Tablet: hide search in topbar, keep sidebar */
+  @media(max-width:768px){
+    .sidebar{position:fixed;top:0;left:0;height:100vh;transform:translateX(-100%);z-index:50;width:260px!important;min-width:260px!important;transition:transform .28s cubic-bezier(.4,0,.2,1),box-shadow .28s}
+    .sidebar.mobile-open{transform:translateX(0);box-shadow:4px 0 32px rgba(0,0,0,0.5)}
+    .drawer-overlay{display:block}
+    .hamburger{display:flex}
+    .search-wrap{display:none}
+    .topbar{padding:0 14px;gap:10px}
+    .content{padding:14px;padding-bottom:calc(var(--bottomnav-h) + 14px)}
+    .bottom-nav{display:flex}
+    .stats-grid{grid-template-columns:1fr 1fr;gap:10px}
+    .stat-value{font-size:20px}
+    .grid-2,.grid-3{grid-template-columns:1fr}
+    .modal{border-radius:20px 20px 0 0;max-height:88vh}
+    .toast{bottom:calc(var(--bottomnav-h) + 12px);right:12px}
+  }
+
+  /* Mobile: switch tables to card rows */
+  @media(max-width:600px){
+    .desktop-table{display:none}
+    .mobile-rows{display:block}
+    .stats-grid{grid-template-columns:1fr 1fr}
+    .toolbar{gap:6px}
+    .toolbar .search-input{width:140px;font-size:12px}
+    .login-card{padding:24px 18px}
+    .form-actions{justify-content:stretch}
+    .form-actions .btn{flex:1;justify-content:center}
+    .cred-fields{grid-template-columns:1fr}
+    .cred-box{flex-direction:column}
+    .quick-logins{grid-template-columns:1fr 1fr}
+  }
+
+  /* Very small screens */
+  @media(max-width:360px){
+    .stats-grid{grid-template-columns:1fr}
+    .stat-value{font-size:22px}
+    .bottom-nav{padding:0}
+    .bnav-item{min-width:38px;padding:6px 6px}
+    .bnav-item .bnav-icon{font-size:18px}
+  }
+
+  /* ── Reset password flow ── */
+  .reset-link{background:none;border:none;color:var(--accent);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px}
+  .reset-link:hover{color:#7dd3fc}
+  .reset-back{background:none;border:none;color:var(--text3);font-family:inherit;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:4px;padding:0;margin-bottom:20px;transition:color .15s}
+  .reset-back:hover{color:var(--text)}
+  .reset-success{text-align:center;padding:10px 0}
+  .reset-success-icon{font-size:52px;margin-bottom:16px}
+  .reset-success-title{font-size:20px;font-weight:700;margin-bottom:8px}
+  .reset-success-msg{font-size:13px;color:var(--text2);line-height:1.7;margin-bottom:24px}
+  .reset-code-box{background:var(--surface2);border:2px dashed rgba(56,189,248,0.3);border-radius:14px;padding:20px;margin-bottom:20px;text-align:center}
+  .reset-code-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.1em;font-weight:700;margin-bottom:10px}
+  .reset-code{font-family:'Space Mono',monospace;font-size:28px;font-weight:700;letter-spacing:.2em;color:var(--accent)}
+  .reset-warning{font-size:11px;color:var(--warning);margin-top:10px;line-height:1.5}
+  .copy-btn{background:var(--surface3);border:1px solid var(--border);color:var(--text2);font-family:inherit;font-size:11px;font-weight:600;padding:6px 14px;border-radius:7px;cursor:pointer;margin-top:12px;transition:all .15s;display:inline-flex;align-items:center;gap:5px}
+  .copy-btn:hover{background:var(--accent);color:#0a0e1a;border-color:var(--accent)}
+  .step-dots{display:flex;gap:6px;justify-content:center;margin-bottom:24px}
+  .step-dot{width:6px;height:6px;border-radius:50%;background:var(--surface3);transition:all .25s}
+  .step-dot.active{background:var(--accent);width:20px;border-radius:3px}
+`;
+
+// ═══════════════════════════════════════════════════════════════
+//  HELPERS
+// ═══════════════════════════════════════════════════════════════
+const mkId = () => Math.random().toString(36).slice(2,8).toUpperCase();
+const avatarColor = name => { const c=["#6366f1","#8b5cf6","#ec4899","#f59e0b","#10b981","#3b82f6","#f43f5e"]; return c[name.charCodeAt(0)%c.length]; };
+const initials = n => n.split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase();
+const statusPill = s => { const m={Active:"pill-green",Discharged:"pill-gray",Critical:"pill-red",Confirmed:"pill-green",Pending:"pill-yellow",Cancelled:"pill-red","On Duty":"pill-green","Off Duty":"pill-gray","In Stock":"pill-green","Low Stock":"pill-yellow","Out of Stock":"pill-red",Paid:"pill-green",Overdue:"pill-red"}; return `pill ${m[s]||"pill-gray"}`; };
+const now = () => new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+
+// ═══════════════════════════════════════════════════════════════
+//  SHARED COMPONENTS
+// ═══════════════════════════════════════════════════════════════
+function Toast({ msg }) {
+  return msg ? <div className="toast">✓ {msg}</div> : null;
+}
+
+function SearchInput({ value, onChange, placeholder="Search…" }) {
+  return (
+    <div className="search-wrap">
+      <span className="search-icon">🔍</span>
+      <input className="search-input" value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} />
+    </div>
+  );
+}
+
+function Modal({ title, onClose, children, maxWidth=560 }) {
+  return (
+    <div className="overlay" onClick={e=>e.target===e.currentTarget&&onClose()}>
+      <div className="modal" style={{maxWidth}}>
+        <div className="modal-header">
+          <span className="modal-title">{title}</span>
+          <button className="close-btn" onClick={onClose}>×</button>
+        </div>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  RESET PASSWORD FLOW
+// ═══════════════════════════════════════════════════════════════
+const genCode = () => Math.random().toString(36).slice(2,8).toUpperCase();
+const resetTokens = {}; // In production: server-side store
+
+function ResetPasswordFlow({ onBack }) {
+  const [step, setStep]           = useState("email");
+  const [inputEmail, setInputEmail] = useState("");
+  const [emailSentTo, setEmailSentTo] = useState("");
+  const [generatedCode, setGeneratedCode] = useState("");
+  const [inputCode, setInputCode] = useState("");
+  const [newPw, setNewPw]         = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  const [showPw, setShowPw]       = useState(false);
+  const [error, setError]         = useState("");
+  const [loading, setLoading]     = useState(false);
+  const [copied, setCopied]       = useState(false);
+  const stepNum = {email:0,verify:1,newpw:2,done:3}[step];
+
+  const goBack = () => {
+    if (step==="email") { onBack(); return; }
+    setError("");
+    setStep(s => s==="newpw" ? "verify" : "email");
+  };
+
+  // Step 1 — find admin account by email
+  const handleEmailSubmit = () => {
+    setError(""); setLoading(true);
+    setTimeout(() => {
+      const users = dbGet(DB_KEYS.users, DEFAULT_USERS);
+      const admin = users.find(u => u.role==="admin" && u.email && u.email.toLowerCase()===inputEmail.trim().toLowerCase());
+      if (!admin) {
+        const anyHasEmail = users.some(u=>u.role==="admin"&&u.email);
+        setError(anyHasEmail
+          ? "No admin account found with that email address."
+          : "No email is configured for admin accounts. Add one in User Management first.");
+        setLoading(false); return;
+      }
+      const code = genCode();
+      resetTokens[inputEmail.toLowerCase()] = { code, expires: Date.now()+15*60*1000, userId: admin.id };
+      // ── In production: await fetch('/api/send-reset-email', {method:'POST', body:JSON.stringify({email, code})})
+      console.log(`[MEDCORE] Reset code for ${inputEmail}: ${code}`);
+      setGeneratedCode(code);
+      setEmailSentTo(inputEmail.trim());
+      setLoading(false);
+      setStep("verify");
+    }, 900);
+  };
+
+  // Step 2 — verify code
+  const handleVerify = () => {
+    setError(""); setLoading(true);
+    setTimeout(() => {
+      const token = resetTokens[emailSentTo.toLowerCase()];
+      if (!token) { setError("Session expired. Please start over."); setLoading(false); return; }
+      if (Date.now() > token.expires) { setError("Code expired (15 min). Please request a new one."); setLoading(false); return; }
+      if (inputCode.trim().toUpperCase() !== token.code) { setError("Incorrect code. Double-check and try again."); setLoading(false); return; }
+      setLoading(false); setStep("newpw");
+    }, 600);
+  };
+
+  // Step 3 — save new password
+  const handleSetPw = () => {
+    setError("");
+    if (newPw.length < 6) { setError("Password must be at least 6 characters."); return; }
+    if (newPw !== confirmPw) { setError("Passwords do not match."); return; }
+    setLoading(true);
+    setTimeout(() => {
+      const token = resetTokens[emailSentTo.toLowerCase()];
+      if (!token) { setError("Session expired. Please start over."); setLoading(false); return; }
+      const users = dbGet(DB_KEYS.users, DEFAULT_USERS);
+      const updated = users.map(u => u.id===token.userId ? {...u, password:newPw} : u);
+      dbSet(DB_KEYS.users, updated);
+      delete resetTokens[emailSentTo.toLowerCase()];
+      setLoading(false); setStep("done");
+    }, 700);
+  };
+
+  const copyCode = () => {
+    try { navigator.clipboard.writeText(generatedCode); } catch {}
+    setCopied(true); setTimeout(()=>setCopied(false), 2000);
+  };
+
+  return (
+    <div style={{animation:"loginFadeIn .3s ease"}}>
+      {step!=="done" && (
+        <button className="reset-back" onClick={goBack}>← {step==="email" ? "Back to login" : "Back"}</button>
+      )}
+      <div className="step-dots">
+        {[0,1,2].map(i=><div key={i} className={`step-dot ${stepNum>i?"active":stepNum===i?"active":""}`}/>)}
+      </div>
+
+      {step==="email" && <>
+        <div className="login-title">Reset Password</div>
+        <div className="login-subtitle">Enter your admin account email to receive a reset code.</div>
+        {error && <div className="login-error">⚠️ {error}</div>}
+        <div className="login-field">
+          <label>Admin Email Address</label>
+          <input type="email" value={inputEmail} onChange={e=>setInputEmail(e.target.value)}
+            placeholder="admin@hospital.com"
+            onKeyDown={e=>e.key==="Enter"&&inputEmail&&handleEmailSubmit()} />
+        </div>
+        <button className="login-btn" onClick={handleEmailSubmit} disabled={loading||!inputEmail}>
+          {loading ? "Sending…" : "📧 Send Reset Code"}
+        </button>
+        <div style={{marginTop:16,padding:"11px 14px",background:"var(--surface2)",border:"1px solid var(--border)",borderRadius:9,fontSize:12,color:"var(--text3)"}}>
+          💡 Make sure an email is set on your admin account in <strong style={{color:"var(--text2)"}}>User Management</strong>.
+        </div>
+      </>}
+
+      {step==="verify" && <>
+        <div className="login-title">Check Your Email</div>
+        <div className="login-subtitle">A reset code was sent to <strong style={{color:"var(--accent)"}}>{emailSentTo}</strong></div>
+        {error && <div className="login-error">⚠️ {error}</div>}
+        <div className="reset-code-box">
+          <div className="reset-code-label">📬 Demo Mode — Your Reset Code</div>
+          <div className="reset-code">{generatedCode}</div>
+          <div className="reset-warning">⚠️ In production this would only be sent to your email.<br/>This preview shows it here for demo purposes.</div>
+          <button className="copy-btn" onClick={copyCode}>{copied ? "✓ Copied!" : "📋 Copy Code"}</button>
+        </div>
+        <div className="login-field">
+          <label>Enter 6-Character Code</label>
+          <input value={inputCode} onChange={e=>setInputCode(e.target.value.toUpperCase())}
+            placeholder="e.g. A3B9XZ" maxLength={6}
+            style={{letterSpacing:".2em",textTransform:"uppercase",fontFamily:"'Space Mono',monospace",fontSize:18,textAlign:"center"}}
+            onKeyDown={e=>e.key==="Enter"&&inputCode&&handleVerify()} />
+        </div>
+        <button className="login-btn" onClick={handleVerify} disabled={loading||inputCode.length<4}>
+          {loading ? "Verifying…" : "Verify Code →"}
+        </button>
+      </>}
+
+      {step==="newpw" && <>
+        <div className="login-title">New Password</div>
+        <div className="login-subtitle">Choose a strong password for your admin account.</div>
+        {error && <div className="login-error">⚠️ {error}</div>}
+        <div className="login-field">
+          <label>New Password</label>
+          <div className="pw-input-wrap">
+            <input type={showPw?"text":"password"} value={newPw}
+              onChange={e=>setNewPw(e.target.value)} placeholder="Minimum 6 characters" />
+            <button className="pw-toggle" onClick={()=>setShowPw(v=>!v)}>{showPw?"🙈":"👁"}</button>
+          </div>
+        </div>
+        <div className="login-field">
+          <label>Confirm New Password</label>
+          <input type="password" value={confirmPw} onChange={e=>setConfirmPw(e.target.value)}
+            placeholder="Repeat password"
+            onKeyDown={e=>e.key==="Enter"&&newPw&&confirmPw&&handleSetPw()} />
+        </div>
+        <button className="login-btn" onClick={handleSetPw} disabled={loading||!newPw||!confirmPw}>
+          {loading ? "Saving…" : "🔐 Save New Password"}
+        </button>
+      </>}
+
+      {step==="done" && (
+        <div className="reset-success">
+          <div className="reset-success-icon">✅</div>
+          <div className="reset-success-title">Password Updated!</div>
+          <div className="reset-success-msg">
+            Your admin password has been changed successfully.<br/>
+            You can now sign in with your new credentials.
+          </div>
+          <button className="login-btn" onClick={onBack}>🔐 Go to Login</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  LOGIN SCREEN  — admin only
+// ═══════════════════════════════════════════════════════════════
+function LoginScreen({ onLogin, dbMode='local', dbStatus='idle' }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError]       = useState("");
+  const [loading, setLoading]   = useState(false);
+  const [showPw, setShowPw]     = useState(false);
+  const [showReset, setShowReset] = useState(false);
+
+  const attempt = (u, p) => {
+    setLoading(true); setError("");
+    setTimeout(() => {
+      // Load users from DB (or defaults)
+      const users = dbGet(DB_KEYS.users, DEFAULT_USERS);
+      const user = users.find(a => a.username === u && a.password === p && a.role === "admin");
+      if (user) { onLogin(user); }
+      else {
+        // check if credentials exist but not admin
+        const exists = users.find(a => a.username === u && a.password === p);
+        setError(exists ? "Access denied: only administrators can log in." : "Invalid username or password.");
+        setLoading(false);
+      }
+    }, 700);
+  };
+
+  return (
+    <div className="login-screen">
+      <div className="login-bg" /><div className="login-grid-lines" />
+      <div className="login-card">
+        <div className="login-logo">
+          <div className="login-logo-icon">🏥</div>
+          <div>
+            <div className="login-logo-text">MEDCORE</div>
+            <div className="login-logo-sub">{showReset ? "Password Recovery" : "Hospital Management System"}</div>
+          </div>
+        </div>
+
+        {showReset ? (
+          <ResetPasswordFlow onBack={()=>{ setShowReset(false); setError(""); }} />
+        ) : (
+          <>
+            <div className="login-title">Administrator Login</div>
+            <div className="login-subtitle">This portal is restricted to administrators only.</div>
+            {error && <div className="login-error">⚠️ &nbsp;{error}</div>}
+            <div className="login-field">
+              <label>Username</label>
+              <input value={username} onChange={e=>setUsername(e.target.value)}
+                placeholder="Admin username" className={error?"error":""}
+                onKeyDown={e=>e.key==="Enter"&&attempt(username,password)} />
+            </div>
+            <div className="login-field">
+              <label style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <span>Password</span>
+                <button className="reset-link" onClick={()=>setShowReset(true)}>🔑 Forgot password?</button>
+              </label>
+              <div className="pw-input-wrap">
+                <input type={showPw?"text":"password"} value={password}
+                  onChange={e=>setPassword(e.target.value)}
+                  placeholder="Admin password" className={error?"error":""}
+                  onKeyDown={e=>e.key==="Enter"&&attempt(username,password)} />
+                <button className="pw-toggle" onClick={()=>setShowPw(v=>!v)}>{showPw?"🙈":"👁"}</button>
+              </div>
+            </div>
+            <button className="login-btn" onClick={()=>attempt(username,password)} disabled={loading||!username||!password}>
+              {loading ? "↻  Signing in…" : "🔐  Sign In as Administrator"}
+            </button>
+            <div style={{marginTop:20,background:"var(--surface2)",border:"1px solid var(--border)",borderRadius:10,padding:"12px 14px"}}>
+              <div style={{fontSize:11,fontWeight:700,color:"var(--text3)",textTransform:"uppercase",letterSpacing:".08em",marginBottom:6}}>Default Admin Credentials</div>
+              <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+                <div><span style={{color:"var(--text3)",fontSize:12}}>Username: </span><span style={{fontFamily:"'Space Mono',monospace",fontSize:12,color:"var(--accent)"}}>admin</span></div>
+                <div><span style={{color:"var(--text3)",fontSize:12}}>Password: </span><span style={{fontFamily:"'Space Mono',monospace",fontSize:12,color:"var(--accent)"}}>admin123</span></div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  ACCESS DENIED
+// ═══════════════════════════════════════════════════════════════
+function AccessDenied({ page }) {
+  return (
+    <div className="access-denied">
+      <div className="icon">🔒</div>
+      <h3>Access Restricted</h3>
+      <p>Your role does not have permission to view <strong>{page}</strong>.</p>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  DASHBOARD
+// ═══════════════════════════════════════════════════════════════
+function Dashboard({ patients, staff, appts, inventory, billing }) {
+  const today = new Date().toISOString().slice(0,10);
+  const todayAppts = appts.filter(a=>a.date===today);
+  const lowStock = inventory.filter(i=>i.status==="Low Stock"||i.status==="Out of Stock");
+  const overdueBills = billing.filter(b=>b.status==="Overdue");
+  const totalRevenue = billing.filter(b=>b.status==="Paid").reduce((s,b)=>s+b.amount,0);
+  const months=["Jan","Feb","Mar","Apr","May","Jun"];
+  const barData=[42,58,75,61,88,95];
+  return (
+    <>
+      <div className="stats-grid">
+        <div className="stat-card blue"><span className="stat-label">Total Patients</span><span className="stat-value">{patients.length}</span><span className="stat-sub">{patients.filter(p=>p.status==="Active").length} Active</span><span className="stat-icon">🏥</span></div>
+        <div className="stat-card green"><span className="stat-label">Staff Members</span><span className="stat-value">{staff.length}</span><span className="stat-sub">{staff.filter(s=>s.status==="On Duty").length} On Duty</span><span className="stat-icon">👨‍⚕️</span></div>
+        <div className="stat-card pink"><span className="stat-label">Today's Appointments</span><span className="stat-value">{todayAppts.length}</span><span className="stat-sub">{todayAppts.filter(a=>a.status==="Confirmed").length} Confirmed</span><span className="stat-icon">📅</span></div>
+        <div className="stat-card yellow"><span className="stat-label">Revenue (Paid)</span><span className="stat-value">${(totalRevenue/1000).toFixed(1)}k</span><span className="stat-sub">{overdueBills.length} Overdue</span><span className="stat-icon">💰</span></div>
+      </div>
+      <div className="grid-2 mb-6">
+        <div className="card">
+          <div className="card-header"><span className="card-title">📊 Patient Admissions (2025)</span></div>
+          <div className="card-body">
+            <div className="bar-chart">
+              {barData.map((v,i)=>(
+                <div key={i} className="bar-wrap">
+                  <div className="bar" style={{height:`${v}%`,background:i===5?"var(--accent)":"var(--surface3)"}} />
+                  <span className="bar-label">{months[i]}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-header"><span className="card-title">⚠️ Alerts</span></div>
+          <div className="card-body p-0 scroll-list">
+            {lowStock.map(i=>(
+              <div key={i.id} className="list-item"><span>🔴</span><div><div style={{fontSize:13,fontWeight:600}}>{i.name}</div><div className="text-muted text-sm">Low stock: {i.stock} {i.unit}</div></div></div>
+            ))}
+            {overdueBills.map(b=>(
+              <div key={b.id} className="list-item"><span>🟡</span><div><div style={{fontSize:13,fontWeight:600}}>{b.patient}</div><div className="text-muted text-sm">Overdue: ${b.amount.toFixed(2)}</div></div></div>
+            ))}
+            {patients.filter(p=>p.status==="Critical").map(p=>(
+              <div key={p.id} className="list-item"><span>🚨</span><div><div style={{fontSize:13,fontWeight:600}}>{p.name}</div><div className="text-muted text-sm">Critical — {p.condition}</div></div></div>
+            ))}
+            {lowStock.length===0&&overdueBills.length===0&&patients.filter(p=>p.status==="Critical").length===0&&(
+              <div style={{padding:20,textAlign:"center",color:"var(--text3)",fontSize:13}}>✅ No alerts at this time</div>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header"><span className="card-title">📋 Recent Appointments</span></div>
+          <div className="scroll-list">
+            {appts.slice(0,5).map(a=>(
+              <div key={a.id} className="list-item">
+                <div className="avatar-sm" style={{background:avatarColor(a.patient)}}>{initials(a.patient)}</div>
+                <div style={{flex:1}}><div style={{fontSize:13,fontWeight:600}}>{a.patient}</div><div className="text-muted text-sm">{a.doctor} · {a.date} {a.time}</div></div>
+                <span className={statusPill(a.status)}>{a.status}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-header"><span className="card-title">👨‍⚕️ Staff On Duty</span></div>
+          <div className="scroll-list">
+            {staff.filter(s=>s.status==="On Duty").map(s=>(
+              <div key={s.id} className="list-item">
+                <div className="avatar-sm" style={{background:avatarColor(s.name)}}>{initials(s.name)}</div>
+                <div style={{flex:1}}><div style={{fontSize:13,fontWeight:600}}>{s.name}</div><div className="text-muted text-sm">{s.dept} · {s.shift}</div></div>
+                <span className={statusPill(s.status)}>{s.role}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  PATIENTS
+// ═══════════════════════════════════════════════════════════════
+function Patients({ patients, setPatients, logActivity, saveCollection=()=>{}, dbMode="local" }) {
+  const [search, setSearch] = useState("");
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({});
+  const filtered = patients.filter(p=>[p.name,p.id,p.condition].some(v=>v.toLowerCase().includes(search.toLowerCase())));
+  const openAdd = () => { setForm({id:"P"+mkId(),name:"",age:"",gender:"Female",condition:"",status:"Active",doctor:"",blood:"A+",phone:"",admitted:new Date().toISOString().slice(0,10)}); setModal("add"); };
+  const openEdit = p => { setForm({...p}); setModal("edit"); };
+  const save = () => {
+    if(modal==="add"){const n=[form,...patients];setPatients(n);saveCollection("mc_patients",LS_KEYS.patients,n);logActivity(`Added patient: ${form.name}`);}
+    else{const n=patients.map(p=>p.id===form.id?form:p);setPatients(n);saveCollection("mc_patients",LS_KEYS.patients,n);logActivity(`Updated patient: ${form.name}`);}
+    setModal(null);
+  };
+  const del = id => { const p=patients.find(x=>x.id===id); const n=patients.filter(x=>x.id!==id); setPatients(n); saveCollection("mc_patients",LS_KEYS.patients,n); if(isConfigured()&&dbMode==="supabase"){sb.delete("mc_patients",{id}).catch(()=>{})} logActivity(`Deleted patient: ${p?.name}`); };
+  return (
+    <>
+      <div className="toolbar">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search patients…" />
+        <button className="btn btn-primary ml-auto" onClick={openAdd}>＋ Add Patient</button>
+      </div>
+      <div className="card">
+        <div className="table-wrap desktop-table">
+          <table>
+            <thead><tr><th>ID</th><th>Patient</th><th>Age</th><th>Condition</th><th>Status</th><th>Doctor</th><th>Admitted</th><th>Actions</th></tr></thead>
+            <tbody>
+              {filtered.map(p=>(
+                <tr key={p.id}>
+                  <td className="td-mono">{p.id}</td>
+                  <td><div className="flex items-center gap-2"><div className="avatar-sm" style={{background:avatarColor(p.name)}}>{initials(p.name)}</div><div><div style={{fontWeight:600}}>{p.name}</div><div className="text-muted text-sm">{p.blood} · {p.gender}</div></div></div></td>
+                  <td>{p.age}</td><td>{p.condition}</td>
+                  <td><span className={statusPill(p.status)}>{p.status}</span></td>
+                  <td>{p.doctor}</td><td>{p.admitted}</td>
+                  <td><div className="flex gap-2"><button className="btn btn-ghost btn-sm" onClick={()=>openEdit(p)}>✏️</button><button className="btn btn-danger btn-sm" onClick={()=>del(p.id)}>🗑</button></div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mobile-rows">
+          {filtered.map(p=>(
+            <div key={p.id} className="mobile-row">
+              <div className="mobile-row-header">
+                <div className="avatar-sm" style={{background:avatarColor(p.name)}}>{initials(p.name)}</div>
+                <div style={{flex:1}}>
+                  <div className="mobile-row-title">{p.name}</div>
+                  <div className="mobile-row-sub">{p.blood} · {p.gender} · Age {p.age}</div>
+                </div>
+                <span className={statusPill(p.status)}>{p.status}</span>
+              </div>
+              <div className="mobile-row-grid">
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Condition</div><div className="mobile-row-field-value">{p.condition}</div></div>
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Doctor</div><div className="mobile-row-field-value">{p.doctor}</div></div>
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Phone</div><div className="mobile-row-field-value" style={{fontSize:11}}>{p.phone}</div></div>
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Admitted</div><div className="mobile-row-field-value" style={{fontSize:11}}>{p.admitted}</div></div>
+              </div>
+              <div className="mobile-row-actions">
+                <button className="btn btn-ghost btn-sm" onClick={()=>openEdit(p)}>✏️ Edit</button>
+                <button className="btn btn-danger btn-sm" onClick={()=>del(p.id)}>🗑 Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {modal&&(
+        <Modal title={modal==="add"?"Add Patient":"Edit Patient"} onClose={()=>setModal(null)}>
+          <div className="form-grid">
+            {[["name","Full Name"],["age","Age"],["phone","Phone"],["condition","Condition"],["doctor","Assigned Doctor"],["admitted","Admission Date"]].map(([k,l])=>(
+              <div key={k} className="field"><label>{l}</label><input value={form[k]||""} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} /></div>
+            ))}
+            <div className="field"><label>Gender</label><select value={form.gender||"Female"} onChange={e=>setForm(f=>({...f,gender:e.target.value}))}><option>Female</option><option>Male</option><option>Other</option></select></div>
+            <div className="field"><label>Blood Type</label><select value={form.blood||"A+"} onChange={e=>setForm(f=>({...f,blood:e.target.value}))}>{["A+","A-","B+","B-","AB+","AB-","O+","O-"].map(b=><option key={b}>{b}</option>)}</select></div>
+            <div className="field"><label>Status</label><select value={form.status||"Active"} onChange={e=>setForm(f=>({...f,status:e.target.value}))}>{["Active","Discharged","Critical"].map(s=><option key={s}>{s}</option>)}</select></div>
+          </div>
+          <div className="form-actions mt-2"><button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save Patient</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  STAFF
+// ═══════════════════════════════════════════════════════════════
+function Staff({ staff, setStaff, logActivity, saveCollection=()=>{}, dbMode="local" }) {
+  const [search, setSearch] = useState("");
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({});
+  const filtered = staff.filter(s=>[s.name,s.role,s.dept].some(v=>v.toLowerCase().includes(search.toLowerCase())));
+  const openAdd = () => { setForm({id:"S"+mkId(),name:"",role:"Doctor",dept:"",shift:"Morning",email:"",status:"On Duty",phone:""}); setModal("add"); };
+  const openEdit = s => { setForm({...s}); setModal("edit"); };
+  const save = () => {
+    if(modal==="add"){const n=[form,...staff];setStaff(n);saveCollection("mc_staff",LS_KEYS.staff,n);logActivity(`Added staff: ${form.name}`);}
+    else{const n=staff.map(s=>s.id===form.id?form:s);setStaff(n);saveCollection("mc_staff",LS_KEYS.staff,n);logActivity(`Updated staff: ${form.name}`);}
+    setModal(null);
+  };
+  const del = id => { const s=staff.find(x=>x.id===id); const n=staff.filter(x=>x.id!==id); setStaff(n); saveCollection("mc_staff",LS_KEYS.staff,n); if(isConfigured()&&dbMode==="supabase"){sb.delete("mc_staff",{id}).catch(()=>{})} logActivity(`Deleted staff: ${s?.name}`); };
+  return (
+    <>
+      <div className="toolbar"><SearchInput value={search} onChange={setSearch} placeholder="Search staff…" /><button className="btn btn-primary ml-auto" onClick={openAdd}>＋ Add Staff</button></div>
+      <div className="card">
+        <div className="table-wrap desktop-table">
+          <table>
+            <thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Department</th><th>Shift</th><th>Status</th><th>Contact</th><th>Actions</th></tr></thead>
+            <tbody>
+              {filtered.map(s=>(
+                <tr key={s.id}>
+                  <td className="td-mono">{s.id}</td>
+                  <td><div className="flex items-center gap-2"><div className="avatar-sm" style={{background:avatarColor(s.name)}}>{initials(s.name)}</div><div style={{fontWeight:600}}>{s.name}</div></div></td>
+                  <td><span className={statusPill(s.role==="Doctor"?"Active":s.role==="Nurse"?"Confirmed":"Pending")}>{s.role}</span></td>
+                  <td>{s.dept}</td><td>{s.shift}</td>
+                  <td><span className={statusPill(s.status)}>{s.status}</span></td>
+                  <td className="text-muted text-sm">{s.email}</td>
+                  <td><div className="flex gap-2"><button className="btn btn-ghost btn-sm" onClick={()=>openEdit(s)}>✏️</button><button className="btn btn-danger btn-sm" onClick={()=>del(s.id)}>🗑</button></div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mobile-rows">
+          {filtered.map(s=>(
+            <div key={s.id} className="mobile-row">
+              <div className="mobile-row-header">
+                <div className="avatar-sm" style={{background:avatarColor(s.name)}}>{initials(s.name)}</div>
+                <div style={{flex:1}}>
+                  <div className="mobile-row-title">{s.name}</div>
+                  <div className="mobile-row-sub">{s.role} · {s.dept}</div>
+                </div>
+                <span className={statusPill(s.status)}>{s.status}</span>
+              </div>
+              <div className="mobile-row-grid">
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Shift</div><div className="mobile-row-field-value">{s.shift}</div></div>
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Phone</div><div className="mobile-row-field-value" style={{fontSize:11}}>{s.phone}</div></div>
+                <div className="mobile-row-field" style={{gridColumn:"1/-1"}}><div className="mobile-row-field-label">Email</div><div className="mobile-row-field-value" style={{fontSize:11}}>{s.email}</div></div>
+              </div>
+              <div className="mobile-row-actions">
+                <button className="btn btn-ghost btn-sm" onClick={()=>openEdit(s)}>✏️ Edit</button>
+                <button className="btn btn-danger btn-sm" onClick={()=>del(s.id)}>🗑 Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {modal&&(
+        <Modal title={modal==="add"?"Add Staff Member":"Edit Staff"} onClose={()=>setModal(null)}>
+          <div className="form-grid">
+            {[["name","Full Name"],["dept","Department"],["email","Email"],["phone","Phone"]].map(([k,l])=>(
+              <div key={k} className="field"><label>{l}</label><input value={form[k]||""} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} /></div>
+            ))}
+            <div className="field"><label>Role</label><select value={form.role||"Doctor"} onChange={e=>setForm(f=>({...f,role:e.target.value}))}>{["Doctor","Nurse","Admin","Receptionist","Lab Tech"].map(r=><option key={r}>{r}</option>)}</select></div>
+            <div className="field"><label>Shift</label><select value={form.shift||"Morning"} onChange={e=>setForm(f=>({...f,shift:e.target.value}))}>{["Morning","Afternoon","Night","On-Call"].map(s=><option key={s}>{s}</option>)}</select></div>
+            <div className="field"><label>Status</label><select value={form.status||"On Duty"} onChange={e=>setForm(f=>({...f,status:e.target.value}))}><option>On Duty</option><option>Off Duty</option></select></div>
+          </div>
+          <div className="form-actions mt-2"><button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  APPOINTMENTS
+// ═══════════════════════════════════════════════════════════════
+function Appointments({ appts, setAppts, logActivity, saveCollection=()=>{}, dbMode="local" }) {
+  const [search, setSearch] = useState("");
+  const [modal, setModal]   = useState(null);
+  const [form, setForm]     = useState({});
+  const [view, setView]     = useState("list");
+  const filtered = appts.filter(a=>[a.patient,a.doctor,a.type].some(v=>v.toLowerCase().includes(search.toLowerCase())));
+  const openAdd = () => { setForm({id:"A"+mkId(),patient:"",doctor:"",date:"",time:"09:00",type:"Consultation",status:"Pending"}); setModal("add"); };
+  const openEdit = a => { setForm({...a}); setModal("edit"); };
+  const save = () => {
+    if(modal==="add"){const n=[form,...appts];setAppts(n);saveCollection("mc_appts",LS_KEYS.appts,n);logActivity(`Booked appointment for ${form.patient}`);}
+    else{const n=appts.map(a=>a.id===form.id?form:a);setAppts(n);saveCollection("mc_appts",LS_KEYS.appts,n);logActivity(`Updated appointment: ${form.patient}`);}
+    setModal(null);
+  };
+  const del = id => { const a=appts.find(x=>x.id===id); const n=appts.filter(x=>x.id!==id); setAppts(n); saveCollection("mc_appts",LS_KEYS.appts,n); if(isConfigured()&&dbMode==="supabase"){sb.delete("mc_appts",{id}).catch(()=>{})} logActivity(`Cancelled appointment: ${a?.patient}`); };
+  const calDays = () => { const now=new Date(2025,2,1); const start=new Date(now.getFullYear(),now.getMonth(),1).getDay(); const dim=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(); return Array.from({length:start+dim},(_,i)=>i<start?null:i-start+1); };
+  const hasAppt = d => d&&appts.some(a=>a.date===`2025-03-${String(d).padStart(2,"0")}`);
+  return (
+    <>
+      <div className="toolbar">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search appointments…" />
+        <div className="tab-nav" style={{marginBottom:0,flex:"none"}}>
+          <button className={`tab-btn ${view==="list"?"active":""}`} onClick={()=>setView("list")}>List</button>
+          <button className={`tab-btn ${view==="cal"?"active":""}`} onClick={()=>setView("cal")}>Calendar</button>
+        </div>
+        <button className="btn btn-primary ml-auto" onClick={openAdd}>＋ Book Appointment</button>
+      </div>
+      {view==="list"?(
+        <div className="card">
+          <div className="table-wrap desktop-table">
+            <table>
+              <thead><tr><th>ID</th><th>Patient</th><th>Doctor</th><th>Date & Time</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {filtered.map(a=>(
+                  <tr key={a.id}>
+                    <td className="td-mono">{a.id}</td><td style={{fontWeight:600}}>{a.patient}</td><td>{a.doctor}</td>
+                    <td className="td-mono">{a.date} {a.time}</td><td>{a.type}</td>
+                    <td><span className={statusPill(a.status)}>{a.status}</span></td>
+                    <td><div className="flex gap-2"><button className="btn btn-ghost btn-sm" onClick={()=>openEdit(a)}>✏️</button><button className="btn btn-danger btn-sm" onClick={()=>del(a.id)}>🗑</button></div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mobile-rows">
+            {filtered.map(a=>(
+              <div key={a.id} className="mobile-row">
+                <div className="mobile-row-header">
+                  <div className="avatar-sm" style={{background:avatarColor(a.patient)}}>{initials(a.patient)}</div>
+                  <div style={{flex:1}}>
+                    <div className="mobile-row-title">{a.patient}</div>
+                    <div className="mobile-row-sub">{a.doctor}</div>
+                  </div>
+                  <span className={statusPill(a.status)}>{a.status}</span>
+                </div>
+                <div className="mobile-row-grid">
+                  <div className="mobile-row-field"><div className="mobile-row-field-label">Date</div><div className="mobile-row-field-value" style={{fontSize:11}}>{a.date}</div></div>
+                  <div className="mobile-row-field"><div className="mobile-row-field-label">Time</div><div className="mobile-row-field-value">{a.time}</div></div>
+                  <div className="mobile-row-field" style={{gridColumn:"1/-1"}}><div className="mobile-row-field-label">Type</div><div className="mobile-row-field-value">{a.type}</div></div>
+                </div>
+                <div className="mobile-row-actions">
+                  <button className="btn btn-ghost btn-sm" onClick={()=>openEdit(a)}>✏️ Edit</button>
+                  <button className="btn btn-danger btn-sm" onClick={()=>del(a.id)}>🗑 Cancel</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ):(
+        <div className="card">
+          <div className="card-header"><span className="card-title">📅 March 2025</span></div>
+          <div className="card-body">
+            <div className="cal-grid" style={{marginBottom:8}}>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d=><div key={d} className="cal-day-label">{d}</div>)}</div>
+            <div className="cal-grid">{calDays().map((d,i)=><div key={i} className={`cal-cell ${d===18?"today":""} ${hasAppt(d)&&d!==18?"has-appt":""} ${!d?"other-month":""}`}>{d||""}</div>)}</div>
+          </div>
+        </div>
+      )}
+      {modal&&(
+        <Modal title={modal==="add"?"Book Appointment":"Edit Appointment"} onClose={()=>setModal(null)}>
+          <div className="form-grid">
+            {[["patient","Patient Name"],["doctor","Doctor"],["date","Date"],["time","Time"]].map(([k,l])=>(
+              <div key={k} className="field"><label>{l}</label><input type={k==="date"?"date":k==="time"?"time":"text"} value={form[k]||""} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} /></div>
+            ))}
+            <div className="field"><label>Type</label><select value={form.type||"Consultation"} onChange={e=>setForm(f=>({...f,type:e.target.value}))}>{["Consultation","Follow-up","Routine","Urgent","X-Ray Review","Surgery Prep"].map(t=><option key={t}>{t}</option>)}</select></div>
+            <div className="field"><label>Status</label><select value={form.status||"Pending"} onChange={e=>setForm(f=>({...f,status:e.target.value}))}>{["Pending","Confirmed","Cancelled","Completed"].map(s=><option key={s}>{s}</option>)}</select></div>
+          </div>
+          <div className="form-actions mt-2"><button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  INVENTORY
+// ═══════════════════════════════════════════════════════════════
+function Inventory({ inventory, setInventory, logActivity, saveCollection=()=>{}, dbMode="local" }) {
+  const [search, setSearch] = useState("");
+  const [modal, setModal]   = useState(null);
+  const [form, setForm]     = useState({});
+  const filtered = inventory.filter(i=>[i.name,i.category,i.id].some(v=>v.toLowerCase().includes(search.toLowerCase())));
+  const openAdd = () => { setForm({id:"I"+mkId(),name:"",category:"Medicine",stock:"",unit:"Units",reorder:"",expiry:"",status:"In Stock"}); setModal("add"); };
+  const openEdit = i => { setForm({...i}); setModal("edit"); };
+  const save = () => {
+    if(modal==="add"){const n=[form,...inventory];setInventory(n);saveCollection("mc_inventory",LS_KEYS.inventory,n);logActivity(`Added inventory: ${form.name}`);}
+    else{const n=inventory.map(i=>i.id===form.id?form:i);setInventory(n);saveCollection("mc_inventory",LS_KEYS.inventory,n);logActivity(`Updated inventory: ${form.name}`);}
+    setModal(null);
+  };
+  const del = id => { const i=inventory.find(x=>x.id===id); const n=inventory.filter(x=>x.id!==id); setInventory(n); saveCollection("mc_inventory",LS_KEYS.inventory,n); if(isConfigured()&&dbMode==="supabase"){sb.delete("mc_inventory",{id}).catch(()=>{})} logActivity(`Deleted inventory: ${i?.name}`); };
+  return (
+    <>
+      <div className="toolbar">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search inventory…" />
+        {inventory.filter(i=>i.status!=="In Stock").length>0&&(
+          <div className="alert alert-warning" style={{marginBottom:0,padding:"6px 12px"}}>⚠️ {inventory.filter(i=>i.status!=="In Stock").length} items need restocking</div>
+        )}
+        <button className="btn btn-primary ml-auto" onClick={openAdd}>＋ Add Item</button>
+      </div>
+      <div className="card">
+        <div className="table-wrap desktop-table">
+          <table>
+            <thead><tr><th>ID</th><th>Item</th><th>Category</th><th>Stock Level</th><th>Reorder At</th><th>Expiry</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {filtered.map(i=>{
+                const pct=Math.min(100,Math.round((i.stock/Math.max(i.reorder*3,1))*100));
+                const clr=i.status==="In Stock"?"var(--success)":i.status==="Low Stock"?"var(--warning)":"var(--danger)";
+                return (
+                  <tr key={i.id}>
+                    <td className="td-mono">{i.id}</td><td style={{fontWeight:600}}>{i.name}</td><td>{i.category}</td>
+                    <td style={{minWidth:120}}><div>{i.stock} {i.unit}</div><div className="progress-bar"><div className="progress-fill" style={{width:pct+"%",background:clr}}/></div></td>
+                    <td>{i.reorder} {i.unit}</td><td className="td-mono">{i.expiry}</td>
+                    <td><span className={statusPill(i.status)}>{i.status}</span></td>
+                    <td><div className="flex gap-2"><button className="btn btn-ghost btn-sm" onClick={()=>openEdit(i)}>✏️</button><button className="btn btn-danger btn-sm" onClick={()=>del(i.id)}>🗑</button></div></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="mobile-rows">
+          {filtered.map(i=>{
+            const pct=Math.min(100,Math.round((i.stock/Math.max(i.reorder*3,1))*100));
+            const clr=i.status==="In Stock"?"var(--success)":i.status==="Low Stock"?"var(--warning)":"var(--danger)";
+            return (
+              <div key={i.id} className="mobile-row">
+                <div className="mobile-row-header">
+                  <div style={{fontSize:20}}>{i.category==="Medicine"?"💊":i.category==="Equipment"?"🩺":"📦"}</div>
+                  <div style={{flex:1}}>
+                    <div className="mobile-row-title">{i.name}</div>
+                    <div className="mobile-row-sub">{i.category}</div>
+                  </div>
+                  <span className={statusPill(i.status)}>{i.status}</span>
+                </div>
+                <div style={{marginBottom:10}}>
+                  <div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:4}}>
+                    <span style={{color:"var(--text2)"}}>Stock: <strong>{i.stock} {i.unit}</strong></span>
+                    <span style={{color:"var(--text3)"}}>Reorder at {i.reorder}</span>
+                  </div>
+                  <div className="progress-bar"><div className="progress-fill" style={{width:pct+"%",background:clr}}/></div>
+                </div>
+                <div className="mobile-row-grid">
+                  <div className="mobile-row-field"><div className="mobile-row-field-label">Expiry</div><div className="mobile-row-field-value" style={{fontSize:11}}>{i.expiry}</div></div>
+                  <div className="mobile-row-field"><div className="mobile-row-field-label">ID</div><div className="mobile-row-field-value" style={{fontSize:11,fontFamily:"Space Mono,monospace"}}>{i.id}</div></div>
+                </div>
+                <div className="mobile-row-actions">
+                  <button className="btn btn-ghost btn-sm" onClick={()=>openEdit(i)}>✏️ Edit</button>
+                  <button className="btn btn-danger btn-sm" onClick={()=>del(i.id)}>🗑 Delete</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {modal&&(
+        <Modal title={modal==="add"?"Add Inventory Item":"Edit Item"} onClose={()=>setModal(null)}>
+          <div className="form-grid">
+            {[["name","Item Name"],["stock","Current Stock"],["unit","Unit"],["reorder","Reorder Level"],["expiry","Expiry Date"]].map(([k,l])=>(
+              <div key={k} className="field"><label>{l}</label><input type={k==="expiry"?"date":"text"} value={form[k]||""} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} /></div>
+            ))}
+            <div className="field"><label>Category</label><select value={form.category||"Medicine"} onChange={e=>setForm(f=>({...f,category:e.target.value}))}>{["Medicine","Equipment","Supplies","Lab Reagents"].map(c=><option key={c}>{c}</option>)}</select></div>
+            <div className="field"><label>Status</label><select value={form.status||"In Stock"} onChange={e=>setForm(f=>({...f,status:e.target.value}))}>{["In Stock","Low Stock","Out of Stock"].map(s=><option key={s}>{s}</option>)}</select></div>
+          </div>
+          <div className="form-actions mt-2"><button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  BILLING
+// ═══════════════════════════════════════════════════════════════
+function Billing({ billing, setBilling, logActivity, saveCollection=()=>{}, dbMode="local" }) {
+  const [search, setSearch] = useState("");
+  const [modal, setModal]   = useState(null);
+  const [form, setForm]     = useState({});
+  const filtered = billing.filter(b=>[b.patient,b.id,b.status].some(v=>v.toLowerCase().includes(search.toLowerCase())));
+  const total = billing.reduce((s,b)=>s+Number(b.amount),0);
+  const paid  = billing.filter(b=>b.status==="Paid").reduce((s,b)=>s+Number(b.amount),0);
+  const pend  = billing.filter(b=>b.status==="Pending").reduce((s,b)=>s+Number(b.amount),0);
+  const openAdd = () => { setForm({id:"INV"+mkId(),patient:"",amount:"",due:"",status:"Pending",type:""}); setModal("add"); };
+  const openEdit = b => { setForm({...b}); setModal("edit"); };
+  const markPaid = id => { const n=billing.map(b=>b.id===id?{...b,status:"Paid"}:b); setBilling(n); saveCollection("mc_billing",LS_KEYS.billing,n); logActivity(`Marked invoice ${id} as Paid`); };
+  const save = () => {
+    const f={...form,amount:Number(form.amount)||0};
+    if(modal==="add"){const n=[f,...billing];setBilling(n);saveCollection("mc_billing",LS_KEYS.billing,n);logActivity(`Created invoice for ${f.patient}`);}
+    else{const n=billing.map(b=>b.id===f.id?f:b);setBilling(n);saveCollection("mc_billing",LS_KEYS.billing,n);logActivity(`Updated invoice: ${f.id}`);}
+    setModal(null);
+  };
+  const del = id => { const n=billing.filter(b=>b.id!==id); setBilling(n); saveCollection("mc_billing",LS_KEYS.billing,n); if(isConfigured()&&dbMode==="supabase"){sb.delete("mc_billing",{id}).catch(()=>{})} logActivity(`Deleted invoice ${id}`); };
+  return (
+    <>
+      <div className="stats-grid" style={{gridTemplateColumns:"repeat(3,1fr)"}}>
+        <div className="stat-card green"><span className="stat-label">Total Invoiced</span><span className="stat-value">${(total/1000).toFixed(1)}k</span></div>
+        <div className="stat-card blue"><span className="stat-label">Paid</span><span className="stat-value">${(paid/1000).toFixed(1)}k</span></div>
+        <div className="stat-card yellow"><span className="stat-label">Pending</span><span className="stat-value">${(pend/1000).toFixed(1)}k</span></div>
+      </div>
+      <div className="toolbar"><SearchInput value={search} onChange={setSearch} placeholder="Search invoices…" /><button className="btn btn-primary ml-auto" onClick={openAdd}>＋ New Invoice</button></div>
+      <div className="card">
+        <div className="table-wrap desktop-table">
+          <table>
+            <thead><tr><th>Invoice ID</th><th>Patient</th><th>Service</th><th>Amount</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              {filtered.map(b=>(
+                <tr key={b.id}>
+                  <td className="td-mono">{b.id}</td><td style={{fontWeight:600}}>{b.patient}</td><td className="text-muted">{b.type}</td>
+                  <td className="td-mono" style={{fontWeight:700}}>${Number(b.amount).toFixed(2)}</td>
+                  <td className="td-mono">{b.due}</td>
+                  <td><span className={statusPill(b.status)}>{b.status}</span></td>
+                  <td><div className="flex gap-2">
+                    {b.status!=="Paid"&&<button className="btn btn-success btn-sm" onClick={()=>markPaid(b.id)}>✓ Paid</button>}
+                    <button className="btn btn-ghost btn-sm" onClick={()=>openEdit(b)}>✏️</button>
+                    <button className="btn btn-danger btn-sm" onClick={()=>del(b.id)}>🗑</button>
+                  </div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mobile-rows">
+          {filtered.map(b=>(
+            <div key={b.id} className="mobile-row">
+              <div className="mobile-row-header">
+                <div style={{fontSize:20}}>💰</div>
+                <div style={{flex:1}}>
+                  <div className="mobile-row-title">{b.patient}</div>
+                  <div className="mobile-row-sub" style={{fontFamily:"Space Mono,monospace",fontSize:11}}>{b.id}</div>
+                </div>
+                <span className={statusPill(b.status)}>{b.status}</span>
+              </div>
+              <div className="mobile-row-grid">
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Amount</div><div className="mobile-row-field-value" style={{fontFamily:"Space Mono,monospace",color:"var(--accent2)"}}>${Number(b.amount).toFixed(2)}</div></div>
+                <div className="mobile-row-field"><div className="mobile-row-field-label">Due Date</div><div className="mobile-row-field-value" style={{fontSize:11}}>{b.due}</div></div>
+                <div className="mobile-row-field" style={{gridColumn:"1/-1"}}><div className="mobile-row-field-label">Service</div><div className="mobile-row-field-value" style={{fontSize:12}}>{b.type}</div></div>
+              </div>
+              <div className="mobile-row-actions">
+                {b.status!=="Paid"&&<button className="btn btn-success btn-sm" onClick={()=>markPaid(b.id)}>✓ Mark Paid</button>}
+                <button className="btn btn-ghost btn-sm" onClick={()=>openEdit(b)}>✏️ Edit</button>
+                <button className="btn btn-danger btn-sm" onClick={()=>del(b.id)}>🗑 Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {modal&&(
+        <Modal title={modal==="add"?"New Invoice":"Edit Invoice"} onClose={()=>setModal(null)}>
+          <div className="form-grid">
+            {[["patient","Patient"],["amount","Amount ($)"],["due","Due Date"],["type","Service Description"]].map(([k,l])=>(
+              <div key={k} className="field"><label>{l}</label><input type={k==="due"?"date":"text"} value={form[k]||""} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} /></div>
+            ))}
+            <div className="field"><label>Status</label><select value={form.status||"Pending"} onChange={e=>setForm(f=>({...f,status:e.target.value}))}>{["Pending","Paid","Overdue"].map(s=><option key={s}>{s}</option>)}</select></div>
+          </div>
+          <div className="form-actions mt-2"><button className="btn btn-ghost" onClick={()=>setModal(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  USER MANAGEMENT  (admin only)
+// ═══════════════════════════════════════════════════════════════
+function UserManagement({ users, setUsers, currentUser, logActivity, saveCollection=()=>{}, dbMode="local" }) {
+  const [editId, setEditId]   = useState(null);
+  const [forms, setForms]     = useState({});
+  const [showPws, setShowPws] = useState({});
+  const [modal, setModal]     = useState(false);
+  const [newForm, setNewForm] = useState({id:"",username:"",password:"",name:"",role:"doctor",dept:"",avatar:"",color:"#10b981"});
+  const [toast, setToast]     = useState("");
+
+  const showToast = msg => { setToast(msg); setTimeout(()=>setToast(""),2500); };
+
+  const startEdit = u => {
+    setEditId(u.id);
+    setForms(f=>({...f,[u.id]:{username:u.username,password:u.password,name:u.name,email:u.email||""}}));
+  };
+
+  const saveUser = id => {
+    const f = forms[id];
+    if(!f.username||!f.password) return;
+    const updated = users.map(u=>u.id===id?{...u,...f}:u);
+    setUsers(updated); saveCollection("mc_users",LS_KEYS.users,updated);
+    logActivity(`Updated credentials for user ID ${id}`);
+    setEditId(null);
+    showToast("Credentials updated & saved!");
+  };
+
+  const toggleActive = id => {
+    if(id===currentUser.id) return; // can't deactivate yourself
+    const updated = users.map(u=>u.id===id?{...u,active:!u.active}:u);
+    setUsers(updated); dbSet(DB_KEYS.users,updated);
+    const u=users.find(x=>x.id===id);
+    logActivity(`${u?.active?"Deactivated":"Activated"} user: ${u?.name}`);
+  };
+
+  const addUser = () => {
+    if(!newForm.username||!newForm.password||!newForm.name) return;
+    const u={...newForm,id:"U"+mkId(),avatar:newForm.name.split(" ").map(w=>w[0]).slice(0,2).join("").toUpperCase(),active:false};
+    const updated=[...users,u]; setUsers(updated); saveCollection("mc_users",LS_KEYS.users,updated);
+    logActivity(`Created new user: ${u.name} (${u.role})`);
+    setModal(false);
+    showToast("New user created!");
+  };
+
+  const delUser = id => {
+    if(id===currentUser.id) return;
+    const u=users.find(x=>x.id===id);
+    const updated=users.filter(x=>x.id!==id); setUsers(updated); saveCollection("mc_users",LS_KEYS.users,updated);
+    logActivity(`Deleted user: ${u?.name}`);
+  };
+
+  return (
+    <>
+      <Toast msg={toast} />
+      <div className="toolbar">
+        <div>
+          <div style={{fontSize:16,fontWeight:700}}>👥 User & Credentials Management</div>
+          <div style={{fontSize:12,color:"var(--text3)",marginTop:2}}>Only admin accounts can log into this system. Manage usernames and passwords below.</div>
+        </div>
+        <button className="btn btn-primary ml-auto" onClick={()=>setModal(true)}>＋ New User</button>
+      </div>
+
+      {users.map(u=>(
+        <div key={u.id} className="cred-box mb-4">
+          <div className="avatar" style={{background:u.color,flexShrink:0}}>{u.avatar}</div>
+          <div className="cred-info">
+            <div className="flex items-center gap-2">
+              <span className="cred-name">{u.name}</span>
+              <span className={`pill ${u.role==="admin"?"pill-purple":u.role==="doctor"?"pill-green":u.role==="nurse"?"pill-blue":"pill-yellow"}`}>{ROLE_LABELS[u.role]||u.role}</span>
+              {u.id===currentUser.id&&<span className="pill pill-gray">You</span>}
+              {u.role==="admin"&&<span className="pill pill-purple">CAN LOGIN</span>}
+            </div>
+            <div className="cred-meta">{u.dept}</div>
+
+            {editId===u.id?(
+              <div className="cred-fields">
+                <div className="field"><label>Username</label><input value={forms[u.id]?.username||""} onChange={e=>setForms(f=>({...f,[u.id]:{...f[u.id],username:e.target.value}}))} /></div>
+                <div className="field"><label>Password</label>
+                  <div className="pw-input-wrap">
+                    <input type={showPws[u.id]?"text":"password"} value={forms[u.id]?.password||""} onChange={e=>setForms(f=>({...f,[u.id]:{...f[u.id],password:e.target.value}}))} />
+                    <button className="pw-toggle" onClick={()=>setShowPws(s=>({...s,[u.id]:!s[u.id]}))}>{showPws[u.id]?"🙈":"👁"}</button>
+                  </div>
+                </div>
+                <div className="field"><label>Display Name</label><input value={forms[u.id]?.name||""} onChange={e=>setForms(f=>({...f,[u.id]:{...f[u.id],name:e.target.value}}))} /></div>
+                <div className="field"><label>Recovery Email 📧</label><input type="email" value={forms[u.id]?.email||""} onChange={e=>setForms(f=>({...f,[u.id]:{...f[u.id],email:e.target.value}}))} placeholder="for password reset" /></div>
+              </div>
+            ):(
+              <div style={{marginTop:8,display:"flex",gap:20,flexWrap:"wrap"}}>
+                <div><span style={{color:"var(--text3)",fontSize:12}}>Username: </span><span style={{fontFamily:"Space Mono,monospace",fontSize:12,color:"var(--accent)"}}>{u.username}</span></div>
+                <div><span style={{color:"var(--text3)",fontSize:12}}>Password: </span><span style={{fontFamily:"Space Mono,monospace",fontSize:12,color:"var(--text2)"}}>{"•".repeat(u.password.length)}</span></div>
+              </div>
+            )}
+          </div>
+          <div style={{display:"flex",flexDirection:"column",gap:6,flexShrink:0}}>
+            {editId===u.id?(
+              <>
+                <button className="btn btn-primary btn-sm" onClick={()=>saveUser(u.id)}>💾 Save</button>
+                <button className="btn btn-ghost btn-sm" onClick={()=>setEditId(null)}>Cancel</button>
+              </>
+            ):(
+              <button className="btn btn-ghost btn-sm" onClick={()=>startEdit(u)}>✏️ Edit</button>
+            )}
+            {u.id!==currentUser.id&&(
+              <button className="btn btn-danger btn-sm" onClick={()=>delUser(u.id)}>🗑 Delete</button>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {modal&&(
+        <Modal title="Create New User" onClose={()=>setModal(false)}>
+          <div className="form-grid">
+            {[["name","Full Name"],["username","Username"],["password","Password"],["dept","Department"]].map(([k,l])=>(
+              <div key={k} className="field"><label>{l}</label><input value={newForm[k]||""} onChange={e=>setNewForm(f=>({...f,[k]:e.target.value}))} /></div>
+            ))}
+            <div className="field"><label>Role</label>
+              <select value={newForm.role} onChange={e=>setNewForm(f=>({...f,role:e.target.value}))}>
+                {Object.entries(ROLE_LABELS).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div className="field"><label>Color</label>
+              <select value={newForm.color} onChange={e=>setNewForm(f=>({...f,color:e.target.value}))}>
+                {[["#6366f1","Indigo"],["#10b981","Emerald"],["#3b82f6","Blue"],["#ec4899","Pink"],["#f59e0b","Amber"],["#8b5cf6","Violet"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <div style={{marginTop:14,padding:"12px 14px",background:"var(--surface2)",borderRadius:8,border:"1px solid var(--border)",fontSize:12,color:"var(--text3)"}}>
+            ℹ️ Only users with the <strong style={{color:"var(--accent)"}}>Administrator</strong> role can log in to this portal.
+          </div>
+          <div className="form-actions mt-2"><button className="btn btn-ghost" onClick={()=>setModal(false)}>Cancel</button><button className="btn btn-primary" onClick={addUser}>Create User</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  REPORTS
+// ═══════════════════════════════════════════════════════════════
+function Reports({ patients, staff, appts, billing, activityLog }) {
+  const total  = billing.reduce((s,b)=>s+Number(b.amount),0);
+  const paid   = billing.filter(b=>b.status==="Paid").reduce((s,b)=>s+Number(b.amount),0);
+  const depts  = [...new Set(staff.map(s=>s.dept))];
+  const [exporting, setExporting] = useState("");
+
+  // ── CSV download helper ──────────────────────────────────────
+  const downloadCSV = (filename, headers, rows) => {
+    const escape = v => {
+      const s = String(v ?? "");
+      return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g,'""')}"` : s;
+    };
+    const csv = [headers, ...rows].map(r => r.map(escape).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href = url; a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // ── PDF/HTML download helper ─────────────────────────────────
+  const downloadPDF = () => {
+    const ts = new Date().toLocaleString();
+    const totalRevenue = billing.reduce((s,b)=>s+Number(b.amount),0);
+    const collectedRevenue = billing.filter(b=>b.status==="Paid").reduce((s,b)=>s+Number(b.amount),0);
+
+    const sectionStyle = `background:#1a2235;border:1px solid rgba(99,179,237,0.15);border-radius:10px;padding:20px;margin-bottom:20px`;
+    const thStyle = `padding:10px 12px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#64748b;border-bottom:1px solid rgba(99,179,237,0.15);white-space:nowrap`;
+    const tdStyle = `padding:10px 12px;font-size:13px;border-bottom:1px solid rgba(99,179,237,0.06);color:#e2e8f0`;
+    const pillStyle = (s) => {
+      const colors = {Active:"#34d399",Critical:"#f87171",Discharged:"#94a3b8",Paid:"#34d399",Overdue:"#f87171",Pending:"#fbbf24","On Duty":"#34d399","Off Duty":"#94a3b8","In Stock":"#34d399","Low Stock":"#fbbf24","Out of Stock":"#f87171"};
+      const bgs    = {Active:"rgba(52,211,153,0.12)",Critical:"rgba(248,113,113,0.12)",Discharged:"rgba(100,116,139,0.15)",Paid:"rgba(52,211,153,0.12)",Overdue:"rgba(248,113,113,0.12)",Pending:"rgba(251,191,36,0.12)","On Duty":"rgba(52,211,153,0.12)","Off Duty":"rgba(100,116,139,0.15)","In Stock":"rgba(52,211,153,0.12)","Low Stock":"rgba(251,191,36,0.12)","Out of Stock":"rgba(248,113,113,0.12)"};
+      return `display:inline-block;padding:2px 10px;border-radius:20px;font-size:11px;font-weight:700;color:${colors[s]||"#94a3b8"};background:${bgs[s]||"rgba(100,116,139,0.15)"}`;
+    };
+
+    const patRows = patients.map(p=>`<tr>
+      <td style="${tdStyle}">${p.id}</td>
+      <td style="${tdStyle}"><strong>${p.name}</strong></td>
+      <td style="${tdStyle}">${p.age}</td>
+      <td style="${tdStyle}">${p.condition}</td>
+      <td style="${tdStyle}"><span style="${pillStyle(p.status)}">${p.status}</span></td>
+      <td style="${tdStyle}">${p.doctor}</td>
+      <td style="${tdStyle}">${p.admitted}</td>
+    </tr>`).join("");
+
+    const staffRows = staff.map(s=>`<tr>
+      <td style="${tdStyle}">${s.id}</td>
+      <td style="${tdStyle}"><strong>${s.name}</strong></td>
+      <td style="${tdStyle}">${s.role}</td>
+      <td style="${tdStyle}">${s.dept}</td>
+      <td style="${tdStyle}">${s.shift}</td>
+      <td style="${tdStyle}"><span style="${pillStyle(s.status)}">${s.status}</span></td>
+    </tr>`).join("");
+
+    const billingRows = billing.map(b=>`<tr>
+      <td style="${tdStyle}">${b.id}</td>
+      <td style="${tdStyle}"><strong>${b.patient}</strong></td>
+      <td style="${tdStyle}">${b.type}</td>
+      <td style="${tdStyle}"><strong style="color:#6ee7b7">$${Number(b.amount).toFixed(2)}</strong></td>
+      <td style="${tdStyle}">${b.due}</td>
+      <td style="${tdStyle}"><span style="${pillStyle(b.status)}">${b.status}</span></td>
+    </tr>`).join("");
+
+    const html = `<!DOCTYPE html>
+<html><head>
+<meta charset="UTF-8"/>
+<title>MedCore Full Report</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0a0e1a;color:#e2e8f0;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;padding:32px}
+  h1{font-size:26px;font-weight:700;color:#38bdf8;margin-bottom:4px}
+  h2{font-size:16px;font-weight:700;color:#e2e8f0;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+  table{width:100%;border-collapse:collapse}
+  .meta{color:#64748b;font-size:12px;margin-bottom:32px}
+  .stat-row{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+  .stat{background:#1f2d42;border-radius:8px;padding:14px 20px;flex:1;min-width:140px}
+  .stat-l{font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
+  .stat-v{font-size:22px;font-weight:700;font-family:monospace;color:#38bdf8}
+  @media print{body{padding:16px}@page{margin:1cm}}
+</style>
+</head><body>
+  <h1>🏥 MedCore Hospital — Full Report</h1>
+  <div class="meta">Generated: ${ts} &nbsp;|&nbsp; Total records: ${patients.length} patients, ${staff.length} staff, ${billing.length} invoices</div>
+
+  <div style="${sectionStyle}">
+    <h2>📊 Summary Statistics</h2>
+    <div class="stat-row">
+      <div class="stat"><div class="stat-l">Total Patients</div><div class="stat-v">${patients.length}</div></div>
+      <div class="stat"><div class="stat-l">Active</div><div class="stat-v" style="color:#34d399">${patients.filter(p=>p.status==="Active").length}</div></div>
+      <div class="stat"><div class="stat-l">Critical</div><div class="stat-v" style="color:#f87171">${patients.filter(p=>p.status==="Critical").length}</div></div>
+      <div class="stat"><div class="stat-l">Staff</div><div class="stat-v">${staff.length}</div></div>
+      <div class="stat"><div class="stat-l">Revenue</div><div class="stat-v" style="color:#6ee7b7">$${totalRevenue.toFixed(0)}</div></div>
+      <div class="stat"><div class="stat-l">Collected</div><div class="stat-v" style="color:#6ee7b7">$${collectedRevenue.toFixed(0)}</div></div>
+    </div>
+  </div>
+
+  <div style="${sectionStyle}">
+    <h2>🏥 Patients (${patients.length})</h2>
+    <table>
+      <thead><tr>
+        <th style="${thStyle}">ID</th><th style="${thStyle}">Name</th><th style="${thStyle}">Age</th>
+        <th style="${thStyle}">Condition</th><th style="${thStyle}">Status</th>
+        <th style="${thStyle}">Doctor</th><th style="${thStyle}">Admitted</th>
+      </tr></thead>
+      <tbody>${patRows}</tbody>
+    </table>
+  </div>
+
+  <div style="${sectionStyle}">
+    <h2>👨‍⚕️ Staff (${staff.length})</h2>
+    <table>
+      <thead><tr>
+        <th style="${thStyle}">ID</th><th style="${thStyle}">Name</th><th style="${thStyle}">Role</th>
+        <th style="${thStyle}">Department</th><th style="${thStyle}">Shift</th><th style="${thStyle}">Status</th>
+      </tr></thead>
+      <tbody>${staffRows}</tbody>
+    </table>
+  </div>
+
+  <div style="${sectionStyle}">
+    <h2>💰 Billing (${billing.length} invoices)</h2>
+    <table>
+      <thead><tr>
+        <th style="${thStyle}">Invoice</th><th style="${thStyle}">Patient</th><th style="${thStyle}">Service</th>
+        <th style="${thStyle}">Amount</th><th style="${thStyle}">Due</th><th style="${thStyle}">Status</th>
+      </tr></thead>
+      <tbody>${billingRows}</tbody>
+    </table>
+  </div>
+
+  <div style="${sectionStyle}">
+    <h2>🔐 Recent Activity (last 20)</h2>
+    <table>
+      <thead><tr>
+        <th style="${thStyle}">Time</th><th style="${thStyle}">User</th><th style="${thStyle}">Action</th>
+      </tr></thead>
+      <tbody>
+        ${activityLog.slice(0,20).map(e=>`<tr>
+          <td style="${tdStyle};font-family:monospace;font-size:11px">${e.time}</td>
+          <td style="${tdStyle}">${e.user}</td>
+          <td style="${tdStyle}">${e.action}</td>
+        </tr>`).join("")}
+      </tbody>
+    </table>
+  </div>
+</body></html>`;
+
+    const blob = new Blob([html], { type:"text/html;charset=utf-8;" });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href = url;
+    a.download = `medcore-full-report-${new Date().toISOString().slice(0,10)}.html`;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleExport = (label) => {
+    setExporting(label);
+    setTimeout(() => {
+      if (label === "Patients CSV") {
+        downloadCSV(
+          `patients-${new Date().toISOString().slice(0,10)}.csv`,
+          ["ID","Name","Age","Gender","Blood Type","Condition","Status","Doctor","Phone","Admitted"],
+          patients.map(p=>[p.id,p.name,p.age,p.gender,p.blood,p.condition,p.status,p.doctor,p.phone,p.admitted])
+        );
+      } else if (label === "Staff CSV") {
+        downloadCSV(
+          `staff-${new Date().toISOString().slice(0,10)}.csv`,
+          ["ID","Name","Role","Department","Shift","Status","Email","Phone"],
+          staff.map(s=>[s.id,s.name,s.role,s.dept,s.shift,s.status,s.email,s.phone])
+        );
+      } else if (label === "Billing CSV") {
+        downloadCSV(
+          `billing-${new Date().toISOString().slice(0,10)}.csv`,
+          ["Invoice ID","Patient","Service","Amount","Due Date","Status"],
+          billing.map(b=>[b.id,b.patient,b.type,`$${Number(b.amount).toFixed(2)}`,b.due,b.status])
+        );
+      } else if (label === "Full Report PDF") {
+        downloadPDF();
+      }
+      setExporting("");
+    }, 400);
+  };
+
+  const exportBtns = [
+    { label:"Patients CSV",    icon:"👥", desc:`${patients.length} records` },
+    { label:"Staff CSV",       icon:"👨‍⚕️", desc:`${staff.length} records` },
+    { label:"Billing CSV",     icon:"💰", desc:`${billing.length} invoices` },
+    { label:"Full Report PDF", icon:"📄", desc:"All data + summary" },
+  ];
+
+  return (
+    <>
+      <div className="grid-2 mb-6">
+        <div className="card">
+          <div className="card-header"><span className="card-title">👥 Patient Summary</span></div>
+          <div className="card-body">
+            {[["Total Patients",patients.length,""],["Active",patients.filter(p=>p.status==="Active").length,"pill-green"],["Critical",patients.filter(p=>p.status==="Critical").length,"pill-red"],["Discharged",patients.filter(p=>p.status==="Discharged").length,"pill-gray"]].map(([l,v,cls])=>(
+              <div key={l} className="flex items-center gap-3" style={{marginBottom:10}}>
+                <span style={{flex:1,color:"var(--text2)"}}>{l}</span>
+                {cls?<span className={`pill ${cls}`}>{v}</span>:<span style={{fontWeight:700,fontFamily:"Space Mono,monospace"}}>{v}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-header"><span className="card-title">💰 Financial Summary</span></div>
+          <div className="card-body">
+            {[["Total Invoiced",`$${total.toFixed(2)}`],["Collected",`$${paid.toFixed(2)}`],["Outstanding",`$${(total-paid).toFixed(2)}`],["Collection Rate",`${total>0?Math.round(paid/total*100):0}%`]].map(([l,v])=>(
+              <div key={l} className="flex items-center gap-3" style={{marginBottom:10}}>
+                <span style={{flex:1,color:"var(--text2)"}}>{l}</span>
+                <span style={{fontWeight:700,fontFamily:"Space Mono,monospace",color:"var(--accent2)"}}>{v}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="grid-2 mb-6">
+        <div className="card">
+          <div className="card-header"><span className="card-title">📅 Appointment Stats</span></div>
+          <div className="card-body">
+            {[["Total",appts.length],["Confirmed",appts.filter(a=>a.status==="Confirmed").length],["Pending",appts.filter(a=>a.status==="Pending").length],["Cancelled",appts.filter(a=>a.status==="Cancelled").length]].map(([l,v])=>(
+              <div key={l} className="flex items-center gap-3" style={{marginBottom:10}}>
+                <span style={{flex:1,color:"var(--text2)"}}>{l}</span>
+                <span style={{fontWeight:700,fontFamily:"Space Mono,monospace"}}>{v}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-header"><span className="card-title">🏢 Staff by Department</span></div>
+          <div className="card-body">
+            {depts.map(d=>(
+              <div key={d} className="flex items-center gap-3" style={{marginBottom:10}}>
+                <span style={{flex:1,color:"var(--text2)"}}>{d}</span>
+                <span style={{fontWeight:700,fontFamily:"Space Mono,monospace"}}>{staff.filter(s=>s.dept===d).length}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="card mb-6">
+        <div className="card-header"><span className="card-title">🔐 Activity Log</span><span className="text-sm text-muted" style={{marginLeft:"auto"}}>{activityLog.length} entries</span></div>
+        <div className="scroll-list" style={{maxHeight:240}}>
+          {activityLog.length===0&&<div style={{padding:20,color:"var(--text3)",textAlign:"center",fontSize:13}}>No activity recorded yet.</div>}
+          {activityLog.map(e=>(
+            <div key={e.id} className="log-item">
+              <div className="flex items-center gap-2"><span style={{fontWeight:600,fontSize:13,flex:1}}>{e.action}</span><span className="log-time">{e.time}</span></div>
+              <div style={{color:"var(--text3)",fontSize:11,marginTop:2}}>{e.user}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <span className="card-title">📥 Export Data</span>
+          <span className="text-sm text-muted" style={{marginLeft:"auto"}}>Downloads save to your device</span>
+        </div>
+        <div className="card-body">
+          <p className="text-muted" style={{marginBottom:16,fontSize:13}}>
+            Tap any button to download. CSV files open in Excel/Sheets. The Full Report is a styled HTML file.
+          </p>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12}}>
+            {exportBtns.map(({label,icon,desc})=>(
+              <button key={label}
+                onClick={()=>handleExport(label)}
+                disabled={!!exporting}
+                style={{
+                  background: exporting===label ? "rgba(56,189,248,0.15)" : "var(--surface2)",
+                  border: `1px solid ${exporting===label ? "var(--accent)" : "var(--border)"}`,
+                  borderRadius:12, padding:"16px 14px", cursor: exporting ? "wait" : "pointer",
+                  display:"flex", flexDirection:"column", alignItems:"flex-start", gap:6,
+                  transition:"all .2s", textAlign:"left", color:"var(--text)",
+                  opacity: exporting && exporting!==label ? 0.5 : 1,
+                }}
+                onMouseEnter={e=>{ if(!exporting) e.currentTarget.style.borderColor="var(--accent)"; e.currentTarget.style.background="var(--surface3)"; }}
+                onMouseLeave={e=>{ e.currentTarget.style.borderColor="var(--border)"; e.currentTarget.style.background="var(--surface2)"; }}
+              >
+                <span style={{fontSize:24}}>{exporting===label ? "⏳" : icon}</span>
+                <div>
+                  <div style={{fontWeight:700,fontSize:13}}>{exporting===label ? "Downloading…" : label}</div>
+                  <div style={{fontSize:11,color:"var(--text3)",marginTop:2}}>{desc}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════
+//  APP SHELL
+// ══════════════════════════════════════════════════════════════
+const NAV = [
+  { key:"dashboard",       icon:"📊", label:"Dashboard",    section:"Overview" },
+  { key:"patients",        icon:"🏥", label:"Patients",     section:"Clinical" },
+  { key:"staff",           icon:"👨‍⚕️", label:"Staff",  section:"Clinical" },
+  { key:"appointments",    icon:"📅", label:"Appts",        section:"Clinical" },
+  { key:"inventory",       icon:"📦", label:"Inventory",    section:"Operations" },
+  { key:"billing",         icon:"💰", label:"Billing",      section:"Operations" },
+  { key:"reports",         icon:"📈", label:"Reports",      section:"Operations" },
+  { key:"user-management", icon:"🔑", label:"Users",        section:"Admin" },
+];
+
+// Bottom nav shows max 5 items (most important ones)
+const BOTTOM_NAV_KEYS = ["dashboard","patients","appointments","billing","reports"];
+
+export default function App() {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [page, setPage]         = useState("dashboard");
+  const [collapsed, setCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [toast, setToast]       = useState("");
+  const [dbStatus, setDbStatus] = useState("idle"); // idle | loading | ready | error
+  const [dbMode, setDbMode]     = useState(isConfigured() ? "supabase" : "local");
+
+  // ── Data state ──────────────────────────────────────────
+  const [users,       setUsers]       = useState(lsGet(LS_KEYS.users,       DEFAULT_USERS));
+  const [patients,    setPatients]    = useState(lsGet(LS_KEYS.patients,    DEFAULT_PATIENTS));
+  const [staff,       setStaff]       = useState(lsGet(LS_KEYS.staff,       DEFAULT_STAFF));
+  const [appts,       setAppts]       = useState(lsGet(LS_KEYS.appts,       DEFAULT_APPTS));
+  const [inventory,   setInventory]   = useState(lsGet(LS_KEYS.inventory,   DEFAULT_INVENTORY));
+  const [billing,     setBilling]     = useState(lsGet(LS_KEYS.billing,     DEFAULT_BILLING));
+  const [activityLog, setActivityLog] = useState(lsGet(LS_KEYS.activityLog, [{id:1,user:"System",action:"Application initialized",time:"00:00"}]));
+
+  // ── Load all data from Supabase on mount ─────────────────────
+  useEffect(() => {
+    if (!isConfigured()) { setDbMode("local"); return; }
+    setDbStatus("loading");
+    Promise.all([
+      sb.getAll("mc_users"),
+      sb.getAll("mc_patients"),
+      sb.getAll("mc_staff"),
+      sb.getAll("mc_appts"),
+      sb.getAll("mc_inventory"),
+      sb.getAll("mc_billing"),
+      sb.getAll("mc_activity_log"),
+    ]).then(([u, p, s, a, inv, bil, log]) => {
+      if (u.length   > 0) setUsers(u);
+      if (p.length   > 0) setPatients(p);
+      if (s.length   > 0) setStaff(s);
+      if (a.length   > 0) setAppts(a);
+      if (inv.length > 0) setInventory(inv);
+      if (bil.length > 0) setBilling(bil);
+      if (log.length > 0) setActivityLog(log);
+      setDbStatus("ready"); setDbMode("supabase");
+    }).catch(err => {
+      console.error("Supabase load error:", err);
+      setDbStatus("error"); setDbMode("local");
+    });
+  }, []);
+
+  // ── Universal save: tries Supabase first, falls back to localStorage ──
+  const dbSave = useCallback(async (table, lsKey, row, mode="upsert") => {
+    // Always save to localStorage as backup
+    lsSet(lsKey, row);
+    // If Supabase configured, also save there
+    if (isConfigured() && dbMode === "supabase") {
+      try {
+        if (mode === "upsert")  await sb.upsert(table, row);
+        if (mode === "delete")  await sb.delete(table, { id: row.id });
+      } catch(e) { console.warn("Supabase save failed, localStorage used:", e.message); }
+    }
+  }, [dbMode]);
+
+  // ── Helpers to save entire collections ───────────────────────
+  const saveCollection = useCallback(async (table, lsKey, items) => {
+    lsSet(lsKey, items);
+    if (isConfigured() && dbMode === "supabase") {
+      try {
+        // Upsert all changed items
+        for (const item of items) { await sb.upsert(table, item); }
+      } catch(e) { console.warn("Supabase batch save failed:", e.message); }
+    }
+  }, [dbMode]);
+
+  const showToast = msg => { setToast(msg); setTimeout(()=>setToast(""),2500); };
+
+  const logActivity = useCallback(async action => {
+    const entry = { id: String(Date.now()), user: currentUser?.name||"System", action, time: now() };
+    const updated = [entry, ...activityLog.slice(0,99)];
+    setActivityLog(updated);
+    lsSet(LS_KEYS.activityLog, updated);
+    if (isConfigured() && dbMode === "supabase") {
+      try { await sb.insert("mc_activity_log", entry); } catch {}
+    }
+  }, [currentUser, activityLog, dbMode]);
+
+  const handleLogin = async user => {
+    setCurrentUser(user); setPage("dashboard");
+    const entry = { id: String(Date.now()), user: user.name, action: `Logged in as ${ROLE_LABELS[user.role]}`, time: now() };
+    const updated = [entry, ...activityLog.slice(0,99)];
+    setActivityLog(updated);
+    lsSet(LS_KEYS.activityLog, updated);
+    if (isConfigured() && dbMode === "supabase") {
+      try { await sb.insert("mc_activity_log", entry); } catch {}
+    }
+    showToast(`Welcome back, ${user.name.split(" ")[0]}!`);
+  };
+
+  const handleLogout = () => { logActivity("Logged out"); setCurrentUser(null); };
+  const navigate = key => { setPage(key); setDrawerOpen(false); };
+
+  if (!currentUser) return (
+    <>
+      <style>{STYLES}</style>
+      <LoginScreen onLogin={handleLogin} dbMode={dbMode} dbStatus={dbStatus}/>
+      <Toast msg={toast}/>
+    </>
+  );
+
+  const allowed     = ROLE_PERMISSIONS[currentUser.role] || ["dashboard"];
+  const visibleNav  = NAV.filter(n=>allowed.includes(n.key));
+  const sections    = [...new Set(visibleNav.map(n=>n.section))];
+  const pageTitle   = NAV.find(n=>n.key===page)?.label || "Dashboard";
+  const canAccess   = allowed.includes(page);
+  const pendingAppts = appts.filter(a=>a.status==="Pending").length;
+
+  // Bottom nav items: filter allowed from the priority list
+  const bottomNavItems = NAV.filter(n=>BOTTOM_NAV_KEYS.includes(n.key)&&allowed.includes(n.key));
+
+  return (
+    <>
+      <style>{STYLES}</style>
+      <Toast msg={toast}/>
+      <div className="app">
+
+        {/* ── Mobile drawer overlay ── */}
+        {drawerOpen && <div className="drawer-overlay" onClick={()=>setDrawerOpen(false)} />}
+
+        {/* ── Sidebar ── */}
+        <nav className={`sidebar ${collapsed?"collapsed":""} ${drawerOpen?"mobile-open":""}`}>
+          <div className="logo" onClick={()=>{ setCollapsed(c=>!c); setDrawerOpen(false); }}>
+            <div className="logo-icon">🏥</div>
+            {!collapsed&&<span className="logo-text">MEDCORE</span>}
+          </div>
+          <div className="nav">
+            {sections.map(sec=>(
+              <div key={sec} className="nav-section">
+                {!collapsed&&<div className="nav-label">{sec}</div>}
+                {visibleNav.filter(n=>n.section===sec).map(n=>(
+                  <div key={n.key} className={`nav-item ${page===n.key?"active":""}`} onClick={()=>navigate(n.key)}>
+                    <span className="icon">{n.icon}</span>
+                    {!collapsed&&<span>{n.label}</span>}
+                    {!collapsed&&n.key==="appointments"&&pendingAppts>0&&(
+                      <span className="badge">{pendingAppts}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          {!collapsed?(
+            <div style={{padding:"14px 16px",borderTop:"1px solid var(--border)",flexShrink:0}}>
+              <div className="flex items-center gap-2" style={{marginBottom:10}}>
+                <div className="avatar" style={{background:currentUser.color}}>{currentUser.avatar}</div>
+                <div style={{flex:1,overflow:"hidden"}}>
+                  <div style={{fontSize:13,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{currentUser.name}</div>
+                  <div className="text-sm" style={{color:currentUser.color}}>{ROLE_LABELS[currentUser.role]}</div>
+                </div>
+              </div>
+              <button className="btn btn-ghost btn-sm" style={{width:"100%",justifyContent:"center"}} onClick={handleLogout}>🚪 Sign Out</button>
+            </div>
+          ):(
+            <div style={{padding:"12px 0",borderTop:"1px solid var(--border)",display:"flex",justifyContent:"center",flexShrink:0}}>
+              <button style={{background:"none",border:"none",cursor:"pointer",fontSize:18,color:"var(--text3)"}} onClick={handleLogout} title="Sign Out">🚪</button>
+            </div>
+          )}
+        </nav>
+
+        {/* ── Main ── */}
+        <div className="main">
+          <header className="topbar">
+            <button className="hamburger" onClick={()=>setDrawerOpen(o=>!o)} aria-label="Menu">&#9776;</button>
+            <span className="topbar-title">{pageTitle}</span>
+            <SearchInput value="" onChange={()=>{}} placeholder="Search…"/>
+            {/* DB status pill */}
+            <div style={{
+              fontSize:10,fontWeight:700,padding:"3px 9px",borderRadius:20,flexShrink:0,
+              background: dbMode==="supabase"&&dbStatus==="ready" ? "rgba(52,211,153,0.12)" : dbStatus==="loading" ? "rgba(56,189,248,0.12)" : dbStatus==="error" ? "rgba(248,113,113,0.12)" : "rgba(251,191,36,0.12)",
+              color: dbMode==="supabase"&&dbStatus==="ready" ? "var(--success)" : dbStatus==="loading" ? "var(--accent)" : dbStatus==="error" ? "var(--danger)" : "var(--warning)",
+              border:`1px solid ${dbMode==="supabase"&&dbStatus==="ready"?"rgba(52,211,153,0.25)":dbStatus==="loading"?"rgba(56,189,248,0.25)":dbStatus==="error"?"rgba(248,113,113,0.25)":"rgba(251,191,36,0.25)"}`,
+              display:"flex",alignItems:"center",gap:4
+            }} title={dbMode==="supabase"?"Connected to Supabase":"Using local storage — configure Supabase to sync across devices"}>
+              {dbMode==="supabase"&&dbStatus==="ready" ? "🟢 Supabase" : dbStatus==="loading" ? "⏳ Connecting…" : dbStatus==="error" ? "🔴 DB Error" : "🟡 Local"}
+            </div>
+            <div className="notif-dot"/>
+            {/* User chip — tap to sign out */}
+            <div style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",padding:"4px 6px",borderRadius:8,transition:"background .15s",flexShrink:0}}
+              onClick={handleLogout} title="Sign out">
+              <div style={{textAlign:"right",display:"var(--show-name, block)"}}>
+                <div className="topbar-user-name">{currentUser.name.split(" ")[0]}</div>
+                <div className="topbar-user-role" style={{color:currentUser.color}}>{ROLE_LABELS[currentUser.role]}</div>
+              </div>
+              <div className="avatar" style={{background:currentUser.color}}>{currentUser.avatar}</div>
+            </div>
+          </header>
+
+          <main className="content">
+            {!canAccess?<AccessDenied page={pageTitle}/>:(
+              <>
+                {page==="dashboard"       &&<Dashboard patients={patients} staff={staff} appts={appts} inventory={inventory} billing={billing}/>}
+                {page==="patients"        &&<Patients patients={patients} setPatients={setPatients} logActivity={logActivity} saveCollection={saveCollection} dbMode={dbMode}/>}
+                {page==="staff"           &&<Staff staff={staff} setStaff={setStaff} logActivity={logActivity} saveCollection={saveCollection} dbMode={dbMode}/>}
+                {page==="appointments"    &&<Appointments appts={appts} setAppts={setAppts} logActivity={logActivity} saveCollection={saveCollection} dbMode={dbMode}/>}
+                {page==="inventory"       &&<Inventory inventory={inventory} setInventory={setInventory} logActivity={logActivity} saveCollection={saveCollection} dbMode={dbMode}/>}
+                {page==="billing"         &&<Billing billing={billing} setBilling={setBilling} logActivity={logActivity} saveCollection={saveCollection} dbMode={dbMode}/>}
+                {page==="reports"         &&<Reports patients={patients} staff={staff} appts={appts} billing={billing} activityLog={activityLog}/>}
+                {page==="user-management" &&<UserManagement users={users} setUsers={setUsers} currentUser={currentUser} logActivity={logActivity} saveCollection={saveCollection} dbMode={dbMode}/>}
+              </>
+            )}
+          </main>
+
+          {/* ── Bottom navigation (mobile) ── */}
+          <nav className="bottom-nav">
+            {bottomNavItems.map(n=>(
+              <div key={n.key} className={`bnav-item ${page===n.key?"active":""}`} onClick={()=>navigate(n.key)}>
+                <span className="bnav-icon">{n.icon}</span>
+                <span>{n.label}</span>
+                {n.key==="appointments"&&pendingAppts>0&&<span className="bnav-badge">{pendingAppts}</span>}
+              </div>
+            ))}
+            {/* More button opens drawer */}
+            <div className="bnav-item" onClick={()=>setDrawerOpen(o=>!o)}>
+              <span className="bnav-icon">&#9776;</span>
+              <span>More</span>
+            </div>
+          </nav>
+        </div>
+      </div>
+    </>
+  );
+}
